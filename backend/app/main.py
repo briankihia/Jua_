@@ -1,0 +1,511 @@
+import json
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from sqlmodel import select
+
+from . import rag
+from .auth import (
+    allowed_visibilities,
+    create_token,
+    current_user,
+    hash_password,
+    verify_password,
+)
+from .config import settings
+from .db import get_session, init_db
+from .llm import answer as generate_answer
+from .llm import answer_stream as generate_answer_stream
+from .models import ChatMessage, Document, Transaction, Usage, User, Workspace
+from .payments import verify_usdc_transfer
+from .schemas import (
+    AuthResponse,
+    LoginRequest,
+    QueryRequest,
+    QueryResponse,
+    SignupRequest,
+    Source,
+    TopUpRequest,
+    TopUpResponse,
+    VisibilityUpdate,
+)
+
+app = FastAPI(title="Kuzana Brain")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    init_db()
+    _seed_documents()
+
+
+def _seed_documents() -> None:
+    """Index the bundled sample docs once, so the demo works out of the box."""
+    import os
+
+    with get_session() as s:
+        ws = s.exec(select(Workspace)).first()
+        if not ws or s.exec(select(Document).where(Document.workspace_id == ws.id)).first():
+            return
+        admin = s.exec(select(User).where(User.role == "admin")).first()
+        member = s.exec(select(User).where(User.role == "member")).first()
+        root = os.path.join(os.path.dirname(__file__), "..", "..", "sample_docs")
+        seeds = [
+            ("onboarding_faq.md", "workspace", False, "", admin),
+            ("whatsapp_export.txt", "workspace", True, "Kyle, Felicity", member),
+        ]
+        for fname, vis, personal, parts, uploader in seeds:
+            path = os.path.join(root, fname)
+            if not os.path.exists(path) or not uploader:
+                continue
+            raw = open(path, "rb").read()
+            doc = Document(
+                workspace_id=ws.id, uploader_id=uploader.id, source=fname,
+                visibility=vis, is_personal=personal, participants=parts,
+            )
+            s.add(doc)
+            s.commit()
+            s.refresh(doc)
+            doc.n_chunks = rag.index_document(
+                doc_id=doc.id, workspace_id=ws.id, uploader_id=uploader.id, source=fname,
+                visibility=vis, is_personal=personal, raw=raw, filename=fname,
+            )
+            s.add(doc)
+            s.commit()
+
+
+# ------------------------------------------------------------------- auth ---
+def _auth_payload(s, user: User) -> AuthResponse:
+    ws = s.get(Workspace, user.workspace_id)
+    return AuthResponse(
+        token=create_token(user.id),
+        user={"id": user.id, "name": user.name, "role": user.role, "email": user.email},
+        workspace={"id": ws.id, "name": ws.name, "tier": ws.tier},
+        credits_remaining=ws.credit_balance,
+    )
+
+
+@app.post("/auth/signup", response_model=AuthResponse)
+def signup(req: SignupRequest):
+    with get_session() as s:
+        if s.exec(select(User).where(User.email == req.email.lower())).first():
+            raise HTTPException(409, "An account with that email already exists.")
+        ws = Workspace(name=req.workspace_name, tier="free",
+                       credit_balance=settings.free_tier_credits)
+        s.add(ws)
+        s.commit()
+        s.refresh(ws)
+        user = User(
+            workspace_id=ws.id, name=req.name, email=req.email.lower(),
+            password_hash=hash_password(req.password), role="admin",  # creator owns the workspace
+        )
+        s.add(user)
+        s.commit()
+        s.refresh(user)
+        return _auth_payload(s, user)
+
+
+@app.post("/auth/login", response_model=AuthResponse)
+def login(req: LoginRequest):
+    with get_session() as s:
+        user = s.exec(select(User).where(User.email == req.email.lower())).first()
+        if not user or not verify_password(req.password, user.password_hash):
+            raise HTTPException(401, "Incorrect email or password.")
+        return _auth_payload(s, user)
+
+
+@app.get("/me")
+def me(user: User = Depends(current_user)):
+    with get_session() as s:
+        ws = s.get(Workspace, user.workspace_id)
+        return {
+            "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email},
+            "workspace": {"id": ws.id, "name": ws.name, "tier": ws.tier},
+            "credits_remaining": ws.credit_balance,
+        }
+
+
+@app.get("/demo/users")
+def demo_users():
+    """Seeded accounts for one-click login in the demo (all share the demo password)."""
+    with get_session() as s:
+        return {
+            "password": settings.demo_password,
+            "users": [
+                {"name": u.name, "role": u.role, "email": u.email}
+                for u in s.exec(select(User).where(User.email.like("%@kuzana.co"))).all()
+            ],
+        }
+
+
+# --------------------------------------------------------------- ingestion ---
+@app.post("/ingest")
+async def ingest(
+    file: UploadFile = File(...),
+    visibility: str = Form("private"),
+    is_personal: bool = Form(False),
+    participants: str = Form(""),
+    user: User = Depends(current_user),
+):
+    if visibility not in ("private", "management", "workspace"):
+        raise HTTPException(400, "Invalid visibility.")
+    raw = await file.read()
+    segments = rag.extract_segments(file.filename, raw)
+    if not segments:
+        raise HTTPException(400, "Could not extract any text from the file.")
+
+    # Auto-detect chat/DM exports so PII protection applies even if the uploader
+    # forgot to tick the box. Explicit user choice always wins.
+    auto_personal, auto_parts = rag.detect_personal(
+        file.filename, "\n".join(seg["text"] for seg in segments)
+    )
+    if not is_personal and auto_personal:
+        is_personal = True
+        if not participants:
+            participants = ", ".join(auto_parts)
+
+    with get_session() as s:
+        doc = Document(
+            workspace_id=user.workspace_id,
+            uploader_id=user.id,
+            source=file.filename,
+            visibility=visibility,
+            is_personal=is_personal,
+            participants=participants,
+        )
+        s.add(doc)
+        s.commit()
+        s.refresh(doc)
+
+        n = rag.index_document(
+            doc_id=doc.id,
+            workspace_id=user.workspace_id,
+            uploader_id=user.id,
+            source=file.filename,
+            visibility=visibility,
+            is_personal=is_personal,
+            raw=raw,
+            filename=file.filename,
+        )
+        doc.n_chunks = n
+        s.add(doc)
+        s.commit()
+        return {
+            "document_id": doc.id, "chunks": n, "visibility": visibility,
+            "is_personal": is_personal, "participants": participants,
+        }
+
+
+# ------------------------------------------------------------------- query ---
+@app.post("/query", response_model=QueryResponse)
+def query(req: QueryRequest, user: User = Depends(current_user)):
+    with get_session() as s:
+        ws = s.get(Workspace, user.workspace_id)
+        if ws.credit_balance <= 0:
+            raise HTTPException(
+                402, "Out of credits. Top up with USDC on Avalanche to keep asking."
+            )
+
+        non_private = [v for v in allowed_visibilities(user) if v != "private"]
+        # Retrieve at the lower PII floor so personal-conversation hits survive for the
+        # "go talk to X" nudge; public answers are held to the stricter floor below.
+        hits = rag.retrieve(
+            req.question, user.workspace_id, user.id, non_private,
+            k=5, min_similarity=settings.pii_min_similarity,
+        )
+
+        # PII masking: never surface content from personal conversations. Only nudge
+        # "go talk to X" when a personal doc is genuinely among the most relevant hits
+        # (top 2 by similarity), so it doesn't fire on every loosely-related question.
+        public_hits = [
+            h for h in hits
+            if not h["meta"].get("is_personal") and h["similarity"] >= settings.min_similarity
+        ]
+        top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
+
+        # Guardrail: if nothing cleared the relevance floor, say so and DON'T charge —
+        # a confident wrong answer is worse than no answer.
+        if not public_hits and not top_personal:
+            msg = (
+                "I don't have anything about that in the knowledge base yet. "
+                "Try rephrasing, or upload a document that covers it."
+            )
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg))
+            s.commit()
+            return QueryResponse(answer=msg, sources=[], credits_remaining=ws.credit_balance)
+
+        answer_text = generate_answer(req.question, public_hits)
+
+        if top_personal:
+            people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
+            if people:
+                who = ", ".join(people)
+                answer_text += (
+                    f"\n\n💡 This also seems to have come up in a personal conversation "
+                    f"involving {who}. The details are private, but you might want to talk to them."
+                )
+
+        # Deduct one credit and record usage.
+        ws.credit_balance -= 1
+        s.add(ws)
+        s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+
+        sources = [
+            Source(
+                n=i + 1,
+                source=h["meta"].get("source", "unknown"),
+                loc=h["meta"].get("loc", ""),
+                snippet=h["text"][:200],
+                similarity=round(h.get("similarity", 0.0), 3),
+            )
+            for i, h in enumerate(public_hits)
+        ]
+        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question))
+        s.add(
+            ChatMessage(
+                workspace_id=ws.id,
+                user_id=user.id,
+                role="assistant",
+                content=answer_text,
+                sources=json.dumps([sc.model_dump() for sc in sources]),
+            )
+        )
+        s.commit()
+        return QueryResponse(
+            answer=answer_text, sources=sources, credits_remaining=ws.credit_balance
+        )
+
+
+@app.post("/query/stream")
+def query_stream(req: QueryRequest, user: User = Depends(current_user)):
+    """Server-sent events: streams answer tokens, then a final event with sources."""
+
+    def sse(payload: dict) -> str:
+        return f"data: {json.dumps(payload)}\n\n"
+
+    def gen():
+        with get_session() as s:
+            ws = s.get(Workspace, user.workspace_id)
+            if ws.credit_balance <= 0:
+                yield sse({"type": "error", "message": "Out of credits. Top up with USDC."})
+                return
+
+            non_private = [v for v in allowed_visibilities(user) if v != "private"]
+            hits = rag.retrieve(
+                req.question, user.workspace_id, user.id, non_private,
+                k=5, min_similarity=settings.pii_min_similarity,
+            )
+            public_hits = [
+                h for h in hits
+                if not h["meta"].get("is_personal") and h["similarity"] >= settings.min_similarity
+            ]
+            top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
+
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question))
+
+            # Guardrail: nothing relevant -> don't charge.
+            if not public_hits and not top_personal:
+                msg = (
+                    "I don't have anything about that in the knowledge base yet. "
+                    "Try rephrasing, or upload a document that covers it."
+                )
+                yield sse({"type": "token", "text": msg})
+                s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg))
+                s.commit()
+                yield sse({"type": "done", "sources": [], "credits_remaining": ws.credit_balance})
+                return
+
+            collected = []
+            try:
+                for chunk in generate_answer_stream(req.question, public_hits):
+                    collected.append(chunk)
+                    yield sse({"type": "token", "text": chunk})
+            except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
+                detail = "the AI provider rejected the request"
+                if "insufficient_quota" in str(e) or "429" in str(e):
+                    detail = "the AI provider is out of quota — add billing or use another key"
+                yield sse({"type": "error", "message": f"Couldn't generate an answer: {detail}."})
+                return
+
+            if top_personal:
+                people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
+                if people:
+                    note = (
+                        f"\n\n💡 This also seems to have come up in a personal conversation "
+                        f"involving {', '.join(people)}. The details are private, but you might "
+                        f"want to talk to them."
+                    )
+                    collected.append(note)
+                    yield sse({"type": "token", "text": note})
+
+            ws.credit_balance -= 1
+            s.add(ws)
+            s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+
+            sources = [
+                Source(
+                    n=i + 1,
+                    source=h["meta"].get("source", "unknown"),
+                    loc=h["meta"].get("loc", ""),
+                    snippet=h["text"][:200],
+                    similarity=round(h.get("similarity", 0.0), 3),
+                )
+                for i, h in enumerate(public_hits)
+            ]
+            s.add(
+                ChatMessage(
+                    workspace_id=ws.id, user_id=user.id, role="assistant",
+                    content="".join(collected),
+                    sources=json.dumps([sc.model_dump() for sc in sources]),
+                )
+            )
+            s.commit()
+            yield sse({
+                "type": "done",
+                "sources": [sc.model_dump() for sc in sources],
+                "credits_remaining": ws.credit_balance,
+            })
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+def _participants_for(s, doc_ids: list[int]) -> list[str]:
+    names: list[str] = []
+    for doc_id in set(doc_ids):
+        doc = s.get(Document, doc_id)
+        if doc and doc.participants:
+            names += [p.strip() for p in doc.participants.split(",") if p.strip()]
+    return list(dict.fromkeys(names))
+
+
+@app.get("/history")
+def history(user: User = Depends(current_user)):
+    with get_session() as s:
+        msgs = s.exec(
+            select(ChatMessage)
+            .where(ChatMessage.user_id == user.id)
+            .order_by(ChatMessage.id)
+        ).all()
+        return [
+            {
+                "role": m.role,
+                "content": m.content,
+                "sources": json.loads(m.sources) if m.sources else [],
+            }
+            for m in msgs
+        ]
+
+
+# ----------------------------------------------------------------- payment ---
+@app.post("/topup/verify", response_model=TopUpResponse)
+def topup_verify(req: TopUpRequest, user: User = Depends(current_user)):
+    with get_session() as s:
+        if s.exec(select(Transaction).where(Transaction.tx_hash == req.tx_hash)).first():
+            raise HTTPException(409, "This transaction was already used to add credits.")
+        try:
+            result = verify_usdc_transfer(req.tx_hash)
+        except Exception as e:  # noqa: BLE001 - surface verification errors to client
+            raise HTTPException(400, f"Could not verify transaction: {e}")
+
+        ws = s.get(Workspace, user.workspace_id)
+        ws.credit_balance += result["credits"]
+        s.add(ws)
+        s.add(
+            Transaction(
+                workspace_id=ws.id,
+                user_id=user.id,
+                tx_hash=req.tx_hash,
+                amount_usdc=result["amount_usdc"],
+                credits_added=result["credits"],
+            )
+        )
+        s.commit()
+        return TopUpResponse(
+            credits_added=result["credits"],
+            credits_remaining=ws.credit_balance,
+            amount_usdc=result["amount_usdc"],
+        )
+
+
+# ------------------------------------------------------- admin / governance ---
+@app.get("/documents")
+def list_documents(user: User = Depends(current_user)):
+    with get_session() as s:
+        docs = s.exec(
+            select(Document).where(Document.workspace_id == user.workspace_id)
+        ).all()
+        return [
+            {
+                "id": d.id,
+                "source": d.source,
+                "visibility": d.visibility,
+                "is_personal": d.is_personal,
+                "uploader_id": d.uploader_id,
+                "chunks": d.n_chunks,
+            }
+            for d in docs
+        ]
+
+
+def _require_admin(user: User) -> None:
+    if user.role != "admin":
+        raise HTTPException(403, "Admin only.")
+
+
+@app.patch("/documents/{doc_id}")
+def update_document(doc_id: int, body: VisibilityUpdate, user: User = Depends(current_user)):
+    _require_admin(user)
+    if body.visibility not in ("private", "management", "workspace"):
+        raise HTTPException(400, "Invalid visibility.")
+    with get_session() as s:
+        doc = s.get(Document, doc_id)
+        if not doc or doc.workspace_id != user.workspace_id:
+            raise HTTPException(404, "Document not found.")
+        doc.visibility = body.visibility
+        s.add(doc)
+        s.commit()
+        rag.update_visibility(doc_id, body.visibility)
+        return {"id": doc_id, "visibility": body.visibility}
+
+
+@app.delete("/documents/{doc_id}")
+def delete_document(doc_id: int, user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        doc = s.get(Document, doc_id)
+        if not doc or doc.workspace_id != user.workspace_id:
+            raise HTTPException(404, "Document not found.")
+        s.delete(doc)
+        s.commit()
+        rag.delete_document(doc_id)
+        return {"deleted": doc_id}
+
+
+@app.get("/usage")
+def usage(user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        rows = s.exec(
+            select(Usage).where(Usage.workspace_id == user.workspace_id).order_by(Usage.id.desc())
+        ).all()
+        names = {u.id: u.name for u in s.exec(select(User).where(User.workspace_id == user.workspace_id)).all()}
+        by_user: dict[str, int] = {}
+        for r in rows:
+            by_user[names.get(r.user_id, "?")] = by_user.get(names.get(r.user_id, "?"), 0) + r.credits_spent
+        return {
+            "total_queries": len(rows),
+            "credits_used": sum(r.credits_spent for r in rows),
+            "by_user": by_user,
+            "recent": [
+                {"who": names.get(r.user_id, "?"), "question": r.question}
+                for r in rows[:10]
+            ],
+        }

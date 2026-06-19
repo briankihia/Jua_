@@ -1,0 +1,617 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { api, getToken, setToken } from "@/lib/api";
+import { connectWallet, faucet, payUsdc } from "@/lib/chain";
+
+type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
+type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
+type Me = { id: number; name: string; role: string; email: string };
+type Doc = {
+  id: number;
+  source: string;
+  visibility: string;
+  is_personal: boolean;
+  uploader_id: number;
+  chunks: number;
+};
+
+export default function Page() {
+  const [ready, setReady] = useState(false);
+  const [me, setMe] = useState<Me | null>(null);
+  const [workspace, setWorkspace] = useState("");
+  const [credits, setCredits] = useState(0);
+  const [messages, setMessages] = useState<Msg[]>([]);
+
+  async function loadSession() {
+    const data = await api.me();
+    setMe(data.user);
+    setWorkspace(data.workspace.name);
+    setCredits(data.credits_remaining);
+    setMessages(await api.history());
+  }
+
+  useEffect(() => {
+    if (!getToken()) {
+      setReady(true);
+      return;
+    }
+    loadSession()
+      .catch(() => setToken(null))
+      .finally(() => setReady(true));
+  }, []);
+
+  function logout() {
+    setToken(null);
+    setMe(null);
+    setMessages([]);
+  }
+
+  if (!ready) return <div className="app" />;
+  if (!me)
+    return (
+      <AuthScreen
+        onAuthed={async () => {
+          await loadSession();
+        }}
+      />
+    );
+
+  return (
+    <ChatApp
+      me={me}
+      workspace={workspace}
+      credits={credits}
+      setCredits={setCredits}
+      messages={messages}
+      setMessages={setMessages}
+      onSwitch={loadSession}
+      onLogout={logout}
+    />
+  );
+}
+
+// ============================================================ Auth screen ===
+function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [ws, setWs] = useState("");
+  const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.demoUsers().then(setDemo).catch(() => {});
+  }, []);
+
+  async function submit() {
+    setErr("");
+    setBusy(true);
+    try {
+      const res =
+        mode === "login"
+          ? await api.login(email, password)
+          : await api.signup({ name, email, password, workspace_name: ws });
+      setToken(res.token);
+      await onAuthed();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function quick(u: Me) {
+    setErr("");
+    setBusy(true);
+    try {
+      const res = await api.login(u.email, demo.password);
+      setToken(res.token);
+      await onAuthed();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="auth-wrap">
+      <div className="panel auth-card">
+        <div className="brand" style={{ marginBottom: 6 }}>
+          <span className="dot" /> Kuzana Brain
+        </div>
+        <div className="hint" style={{ marginBottom: 16 }}>
+          Ask your organisation anything. Cited answers, paid for on Avalanche.
+        </div>
+
+        <div className="tabs">
+          <button className={mode === "login" ? "tab active" : "tab"} onClick={() => setMode("login")}>
+            Log in
+          </button>
+          <button className={mode === "signup" ? "tab active" : "tab"} onClick={() => setMode("signup")}>
+            Sign up
+          </button>
+        </div>
+
+        {mode === "signup" && (
+          <>
+            <div className="field">
+              <label>Your name</label>
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Workspace / company name</label>
+              <input type="text" value={ws} onChange={(e) => setWs(e.target.value)} />
+            </div>
+          </>
+        )}
+        <div className="field">
+          <label>Email</label>
+          <input type="text" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div className="field">
+          <label>Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && submit()}
+          />
+        </div>
+        <button onClick={submit} disabled={busy} style={{ width: "100%" }}>
+          {busy ? "…" : mode === "login" ? "Log in" : "Create workspace"}
+        </button>
+        {err && <div className="err">{err}</div>}
+
+        {demo.users.length > 0 && (
+          <>
+            <div className="divider" />
+            <div className="hint" style={{ marginBottom: 8 }}>
+              Or try the demo — one click logs you in as a Kuzana team member:
+            </div>
+            <div className="examples">
+              {demo.users.map((u) => (
+                <button key={u.email} className="example" disabled={busy} onClick={() => quick(u)}>
+                  {u.name} · <span style={{ color: "var(--muted)" }}>{u.role}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================== Chat app ===
+function ChatApp({
+  me,
+  workspace,
+  credits,
+  setCredits,
+  messages,
+  setMessages,
+  onSwitch,
+  onLogout,
+}: {
+  me: Me;
+  workspace: string;
+  credits: number;
+  setCredits: (n: number) => void;
+  messages: Msg[];
+  setMessages: React.Dispatch<React.SetStateAction<Msg[]>>;
+  onSwitch: () => Promise<void>;
+  onLogout: () => void;
+}) {
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState("");
+  const [wallet, setWallet] = useState("");
+  const [note, setNote] = useState("");
+  const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
+  const chatRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.demoUsers().then(setDemo).catch(() => {});
+  }, []);
+  useEffect(() => {
+    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });
+  }, [messages]);
+
+  async function switchTo(email: string) {
+    if (!email || email === me.email) return;
+    const res = await api.login(email, demo.password);
+    setToken(res.token);
+    await onSwitch();
+  }
+
+  async function ask(preset?: string) {
+    const q = (preset ?? question).trim();
+    if (!q || asking) return;
+    setError("");
+    setAsking(true);
+    setMessages((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "" }]);
+    setQuestion("");
+    try {
+      const res = await api.queryStream(q);
+      if (!res.ok || !res.body) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Request failed (${res.status})`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+        for (const ev of events) {
+          const line = ev.replace(/^data: /, "").trim();
+          if (!line) continue;
+          const data = JSON.parse(line);
+          if (data.type === "token") {
+            setMessages((m) => {
+              const c = [...m];
+              c[c.length - 1] = { ...c[c.length - 1], content: c[c.length - 1].content + data.text };
+              return c;
+            });
+          } else if (data.type === "done") {
+            setMessages((m) => {
+              const c = [...m];
+              c[c.length - 1] = { ...c[c.length - 1], sources: data.sources };
+              return c;
+            });
+            setCredits(data.credits_remaining);
+          } else if (data.type === "error") {
+            throw new Error(data.message);
+          }
+        }
+      }
+    } catch (e: any) {
+      setError(e.message);
+      setMessages((m) => {
+        const c = [...m];
+        c[c.length - 1] = { role: "assistant", content: `⚠️ ${e.message}` };
+        return c;
+      });
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  const EXAMPLES = [
+    "What is the refund policy?",
+    "When are reimbursements paid?",
+    "Why is the cohort kickoff being delayed?",
+  ];
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <div className="brand">
+          <span className="dot" /> Kuzana Brain
+        </div>
+        <div className="right">
+          <span className="hint">{workspace}</span>
+          {demo.users.some((u) => u.email === me.email) && (
+            <select value={me.email} onChange={(e) => switchTo(e.target.value)} title="Demo: switch role">
+              {demo.users.map((u) => (
+                <option key={u.email} value={u.email}>
+                  {u.name} · {u.role}
+                </option>
+              ))}
+            </select>
+          )}
+          <span className="credits">
+            <b>{credits}</b> credits
+          </span>
+          <button className="secondary" onClick={onLogout}>
+            Log out
+          </button>
+        </div>
+      </div>
+
+      <div className="grid">
+        <div className="panel">
+          <h3>Ask the Brain · {me.name} ({me.role})</h3>
+          <div className="chat" ref={chatRef}>
+            {messages.length === 0 && (
+              <div className="empty">
+                <div className="hint">
+                  Ask anything about your organisation. Answers are grounded in your documents and
+                  cited — and the Brain says “I don’t know” rather than guessing.
+                </div>
+                <div className="examples">
+                  {EXAMPLES.map((ex) => (
+                    <button key={ex} className="example" onClick={() => ask(ex)}>
+                      {ex}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {messages.map((m, i) => (
+              <div key={i} className={`msg ${m.role}`}>
+                {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
+                {m.sources && m.sources.length > 0 && (
+                  <div className="sources">
+                    {m.sources.map((s) => (
+                      <span className="chip" key={s.n} title={s.snippet}>
+                        [{s.n}] <b>{s.source}</b>
+                        {s.loc ? ` › ${s.loc}` : ""}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="composer">
+            <textarea
+              rows={2}
+              placeholder="Ask a question…"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  ask();
+                }
+              }}
+            />
+            <button onClick={() => ask()} disabled={asking}>
+              {asking ? "…" : "Ask"}
+            </button>
+          </div>
+          {error && <div className="err">{error}</div>}
+        </div>
+
+        <div>
+          <UploadPanel onDone={() => setNote("Document indexed ✓")} />
+          <div style={{ height: 16 }} />
+          <TopUpPanel wallet={wallet} setWallet={setWallet} onCredited={setCredits} />
+          {note && <div className="ok" style={{ marginTop: 10 }}>{note}</div>}
+          {me.role === "admin" && (
+            <>
+              <div style={{ height: 16 }} />
+              <AdminPanel meId={me.id} />
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Typing() {
+  return (
+    <span className="typing">
+      <span></span>
+      <span></span>
+      <span></span>
+    </span>
+  );
+}
+
+function UploadPanel({ onDone }: { onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [visibility, setVisibility] = useState("private");
+  const [isPersonal, setIsPersonal] = useState(false);
+  const [participants, setParticipants] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  async function upload() {
+    if (!file) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("visibility", visibility);
+      fd.append("is_personal", String(isPersonal));
+      fd.append("participants", participants);
+      const res = await api.ingest(fd);
+      const auto = res.is_personal && !isPersonal ? " (auto-flagged as personal)" : "";
+      setMsg(`Indexed ${res.chunks} chunks${auto} ✓`);
+      setFile(null);
+      onDone();
+    } catch (e: any) {
+      setMsg(`⚠️ ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h3>Add knowledge</h3>
+      <div className="field">
+        <input
+          type="file"
+          accept=".pdf,.txt,.md,.docx"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+      </div>
+      <div className="field">
+        <label>Who can see this?</label>
+        <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+          <option value="private">Private (just me)</option>
+          <option value="management">Management</option>
+          <option value="workspace">Whole workspace</option>
+        </select>
+      </div>
+      <div className="field">
+        <label className="row">
+          <input type="checkbox" checked={isPersonal} onChange={(e) => setIsPersonal(e.target.checked)} />
+          &nbsp; Personal conversation (mask content)
+        </label>
+      </div>
+      {isPersonal && (
+        <div className="field">
+          <label>Participants (for “go talk to X”)</label>
+          <input
+            type="text"
+            placeholder="Kyle, Felicity"
+            value={participants}
+            onChange={(e) => setParticipants(e.target.value)}
+          />
+        </div>
+      )}
+      <button onClick={upload} disabled={!file || busy}>
+        {busy ? "Indexing…" : "Upload & index"}
+      </button>
+      <div className="hint">
+        Anyone can add documents. Chat exports are auto-detected and masked. Admins can promote a doc
+        to the whole workspace.
+      </div>
+      {msg && <div className={msg.startsWith("⚠️") ? "err" : "ok"}>{msg}</div>}
+    </div>
+  );
+}
+
+function TopUpPanel({
+  wallet,
+  setWallet,
+  onCredited,
+}: {
+  wallet: string;
+  setWallet: (w: string) => void;
+  onCredited: (credits: number) => void;
+}) {
+  const [amount, setAmount] = useState(1);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+
+  async function connect() {
+    try {
+      setWallet(await connectWallet());
+    } catch (e: any) {
+      setMsg(`⚠️ ${e.message}`);
+    }
+  }
+  async function getTestUsdc() {
+    setBusy("faucet");
+    setMsg("");
+    try {
+      await faucet(wallet);
+      setMsg("Minted 1,000 test USDC ✓");
+    } catch (e: any) {
+      setMsg(`⚠️ ${e.message}`);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function pay() {
+    setBusy("pay");
+    setMsg("");
+    try {
+      const hash = await payUsdc(wallet, amount);
+      const res = await api.topup(hash);
+      onCredited(res.credits_remaining);
+      setMsg(`+${res.credits_added} credits from ${res.amount_usdc} USDC ✓`);
+    } catch (e: any) {
+      setMsg(`⚠️ ${e.message}`);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h3>Top up credits · Avalanche</h3>
+      {!wallet ? (
+        <button className="secondary" onClick={connect}>
+          Connect wallet (Fuji)
+        </button>
+      ) : (
+        <>
+          <div className="hint">
+            Wallet: {wallet.slice(0, 6)}…{wallet.slice(-4)}
+          </div>
+          <div className="field" style={{ marginTop: 10 }}>
+            <label>Amount (USDC) — 100 credits each</label>
+            <input type="text" value={amount} onChange={(e) => setAmount(Number(e.target.value) || 0)} />
+          </div>
+          <div className="row">
+            <button onClick={pay} disabled={busy !== "" || amount <= 0}>
+              {busy === "pay" ? "Paying…" : `Pay ${amount} USDC`}
+            </button>
+            <button className="secondary" onClick={getTestUsdc} disabled={busy !== ""}>
+              {busy === "faucet" ? "…" : "Get test USDC"}
+            </button>
+          </div>
+        </>
+      )}
+      {msg && <div className={msg.startsWith("⚠️") ? "err" : "ok"}>{msg}</div>}
+    </div>
+  );
+}
+
+function AdminPanel({ meId }: { meId: number }) {
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [stats, setStats] = useState<any>(null);
+
+  async function load() {
+    setDocs(await api.documents());
+    api.usage().then(setStats).catch(() => {});
+  }
+  useEffect(() => {
+    load();
+  }, [meId]);
+
+  async function promote(d: Doc) {
+    await api.updateDoc(d.id, "workspace");
+    load();
+  }
+  async function remove(d: Doc) {
+    await api.deleteDoc(d.id);
+    load();
+  }
+
+  return (
+    <div className="panel">
+      <h3>Admin · document governance</h3>
+      {docs.length === 0 && <div className="hint">No documents yet.</div>}
+      {docs.map((d) => (
+        <div className="doc" key={d.id}>
+          <div>
+            {d.source} <span className="tag">{d.visibility}</span>
+            {d.is_personal && <span className="tag">personal</span>}
+          </div>
+          <div className="row">
+            {d.visibility !== "workspace" && (
+              <button className="secondary" onClick={() => promote(d)}>
+                Promote
+              </button>
+            )}
+            <button className="secondary" onClick={() => remove(d)}>
+              Delete
+            </button>
+          </div>
+        </div>
+      ))}
+      {stats && (
+        <>
+          <div className="divider" />
+          <h3>Usage</h3>
+          <div className="hint">
+            {stats.total_queries} queries · {stats.credits_used} credits used
+          </div>
+          <div className="sources" style={{ marginTop: 8 }}>
+            {Object.entries(stats.by_user as Record<string, number>).map(([who, n]) => (
+              <span className="chip" key={who}>
+                <b>{who}</b>: {n}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

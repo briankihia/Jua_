@@ -1,0 +1,77 @@
+const BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+
+const TOKEN_KEY = "kuzana_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+export function setToken(token: string | null) {
+  if (typeof window === "undefined") return;
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+function headers(extra: Record<string, string> = {}) {
+  const h: Record<string, string> = { ...extra };
+  const t = getToken();
+  if (t) h["Authorization"] = `Bearer ${t}`;
+  return h;
+}
+
+async function handle(res: Response) {
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export const api = {
+  signup: (body: { name: string; email: string; password: string; workspace_name: string }) =>
+    fetch(`${BASE}/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(handle),
+  login: (email: string, password: string) =>
+    fetch(`${BASE}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    }).then(handle),
+  demoUsers: () => fetch(`${BASE}/demo/users`).then(handle),
+
+  me: () => fetch(`${BASE}/me`, { headers: headers() }).then(handle),
+  history: () => fetch(`${BASE}/history`, { headers: headers() }).then(handle),
+  query: (question: string) =>
+    fetch(`${BASE}/query`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ question }),
+    }).then(handle),
+  queryStream: (question: string) =>
+    fetch(`${BASE}/query/stream`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ question }),
+    }),
+  ingest: (form: FormData) =>
+    fetch(`${BASE}/ingest`, { method: "POST", headers: headers(), body: form }).then(handle),
+  documents: () => fetch(`${BASE}/documents`, { headers: headers() }).then(handle),
+  updateDoc: (id: number, visibility: string) =>
+    fetch(`${BASE}/documents/${id}`, {
+      method: "PATCH",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ visibility }),
+    }).then(handle),
+  deleteDoc: (id: number) =>
+    fetch(`${BASE}/documents/${id}`, { method: "DELETE", headers: headers() }).then(handle),
+  usage: () => fetch(`${BASE}/usage`, { headers: headers() }).then(handle),
+  topup: (tx_hash: string) =>
+    fetch(`${BASE}/topup/verify`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ tx_hash }),
+    }).then(handle),
+};

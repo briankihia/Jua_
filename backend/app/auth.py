@@ -1,0 +1,55 @@
+"""Authentication: bcrypt password hashing + JWT bearer tokens."""
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+from fastapi import Header, HTTPException
+from sqlmodel import select
+
+from .config import settings
+from .db import get_session
+from .models import User
+
+
+# --------------------------------------------------------------- passwords ---
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    if not hashed:
+        return False
+    return bcrypt.checkpw(password.encode(), hashed.encode())
+
+
+# ------------------------------------------------------------------ tokens ---
+def create_token(user_id: int) -> str:
+    exp = datetime.now(timezone.utc) + timedelta(hours=settings.jwt_expire_hours)
+    return jwt.encode({"sub": str(user_id), "exp": exp}, settings.jwt_secret, algorithm="HS256")
+
+
+def _user_id_from_token(token: str) -> int:
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        return int(payload["sub"])
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired session.")
+
+
+def current_user(authorization: str | None = Header(default=None)) -> User:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+    token = authorization.split(" ", 1)[1]
+    user_id = _user_id_from_token(token)
+    with get_session() as s:
+        user = s.get(User, user_id)
+        if user is None:
+            raise HTTPException(status_code=401, detail="User no longer exists.")
+        return user
+
+
+def allowed_visibilities(user: User) -> list[str]:
+    """Which doc visibilities this user's role may retrieve."""
+    if user.role in ("admin", "management"):
+        return ["workspace", "management", "private"]
+    return ["workspace", "private"]

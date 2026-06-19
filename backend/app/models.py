@@ -1,0 +1,73 @@
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlmodel import Field, SQLModel
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# Roles: admin | management | member
+# Visibility: private | management | workspace
+# Tier: free | pro | org
+
+
+class Workspace(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    tier: str = "free"
+    credit_balance: int = 0
+    created_at: datetime = Field(default_factory=_now)
+
+
+class User(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    name: str
+    email: str = Field(default="", index=True, unique=True)
+    password_hash: str = ""
+    role: str = "member"
+    wallet_address: str = ""
+    created_at: datetime = Field(default_factory=_now)
+
+
+class Document(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    uploader_id: int = Field(foreign_key="user.id")
+    source: str  # filename / title
+    visibility: str = "private"
+    is_personal: bool = False  # informal conversation -> PII masking
+    participants: str = ""  # comma-separated names for "go talk to X"
+    n_chunks: int = 0
+    created_at: datetime = Field(default_factory=_now)
+
+
+class Transaction(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    user_id: int = Field(foreign_key="user.id")
+    tx_hash: str = Field(unique=True, index=True)  # replay guard
+    amount_usdc: float = 0.0
+    credits_added: int = 0
+    created_at: datetime = Field(default_factory=_now)
+
+
+class Usage(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    user_id: int = Field(foreign_key="user.id")
+    question: str
+    credits_spent: int = 1
+    created_at: datetime = Field(default_factory=_now)
+
+
+class ChatMessage(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    role: str  # "user" | "assistant"
+    content: str
+    sources: str = ""  # JSON string of cited sources
+    created_at: datetime = Field(default_factory=_now)

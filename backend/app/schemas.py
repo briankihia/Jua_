@@ -1,0 +1,52 @@
+from pydantic import BaseModel
+
+
+class QueryRequest(BaseModel):
+    question: str
+
+
+class Source(BaseModel):
+    n: int
+    source: str
+    loc: str = ""
+    snippet: str
+    similarity: float = 0.0
+
+
+class QueryResponse(BaseModel):
+    answer: str
+    sources: list[Source]
+    credits_remaining: int
+
+
+class TopUpRequest(BaseModel):
+    tx_hash: str
+
+
+class TopUpResponse(BaseModel):
+    credits_added: int
+    credits_remaining: int
+    amount_usdc: float
+
+
+class VisibilityUpdate(BaseModel):
+    visibility: str
+
+
+class SignupRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    workspace_name: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: dict
+    workspace: dict
+    credits_remaining: int
