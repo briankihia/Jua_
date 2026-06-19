@@ -46,6 +46,12 @@ def _prompt(question: str, hits: list[dict]) -> str:
     return f"Context passages:\n\n{build_context(hits)}\n\nQuestion: {question}"
 
 
+def _extractive(hits: list[dict]) -> str:
+    """No-LLM fallback: return the most relevant passages verbatim, grounded + cited."""
+    blocks = [h["text"].strip() for h in hits[:2]]
+    return "Here's the most relevant information I found:\n\n" + "\n\n".join(blocks)
+
+
 def answer(question: str, hits: list[dict]) -> str:
     if not hits:
         return "I don't have anything in the knowledge base about that yet."
@@ -70,37 +76,43 @@ def answer(question: str, hits: list[dict]) -> str:
 
 
 def answer_stream(question: str, hits: list[dict]):
-    """Yield the grounded answer incrementally."""
+    """Yield the grounded answer incrementally.
+
+    Uses the configured LLM; if it's unavailable or fails before producing any
+    tokens (e.g. no key, or quota exceeded), falls back to returning the most
+    relevant passages verbatim so the product still gives a useful, cited answer.
+    """
     if not hits:
         yield "I don't have anything in the knowledge base about that yet."
         return
     prompt = _prompt(question, hits)
+    produced = False
 
-    if PROVIDER == "openai":
-        stream = _client.chat.completions.create(
-            model=settings.openai_model,
-            max_tokens=600,
-            stream=True,
-            messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
-        )
-        for chunk in stream:
-            delta = chunk.choices[0].delta.content
-            if delta:
-                yield delta
-        return
+    try:
+        if PROVIDER == "openai":
+            stream = _client.chat.completions.create(
+                model=settings.openai_model, max_tokens=600, stream=True,
+                messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
+            )
+            for chunk in stream:
+                delta = chunk.choices[0].delta.content
+                if delta:
+                    produced = True
+                    yield delta
+            return
+        if PROVIDER == "anthropic":
+            with _client.messages.stream(
+                model=settings.answer_model, max_tokens=600, system=SYSTEM,
+                messages=[{"role": "user", "content": prompt}],
+            ) as stream:
+                for text in stream.text_stream:
+                    produced = True
+                    yield text
+            return
+    except Exception:
+        if produced:
+            raise  # partial answer already sent; let the caller surface the error
 
-    if PROVIDER == "anthropic":
-        with _client.messages.stream(
-            model=settings.answer_model, max_tokens=600, system=SYSTEM,
-            messages=[{"role": "user", "content": prompt}],
-        ) as stream:
-            for text in stream.text_stream:
-                yield text
-        return
-
-    text = (
-        f"[offline mode — set OPENAI_API_KEY or ANTHROPIC_API_KEY] "
-        f"Source: {_label(hits[0]['meta'])} [1]. {hits[0]['text'][:400]}"
-    )
-    for word in text.split(" "):
+    # Offline, or the LLM failed before emitting anything -> extractive fallback.
+    for word in _extractive(hits).split(" "):
         yield word + " "

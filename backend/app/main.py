@@ -324,24 +324,28 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 return
 
             collected = []
-            try:
-                for chunk in generate_answer_stream(req.question, public_hits):
-                    collected.append(chunk)
-                    yield sse({"type": "token", "text": chunk})
-            except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
-                detail = "the AI provider rejected the request"
-                if "insufficient_quota" in str(e) or "429" in str(e):
-                    detail = "the AI provider is out of quota — add billing or use another key"
-                yield sse({"type": "error", "message": f"Couldn't generate an answer: {detail}."})
-                return
+            # Only call the LLM when there's public content to ground on. If the only
+            # relevant hit is a personal conversation, we go straight to the masked nudge.
+            if public_hits:
+                try:
+                    for chunk in generate_answer_stream(req.question, public_hits):
+                        collected.append(chunk)
+                        yield sse({"type": "token", "text": chunk})
+                except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
+                    detail = "the AI provider rejected the request"
+                    if "insufficient_quota" in str(e) or "429" in str(e):
+                        detail = "the AI provider is out of quota — add billing or use another key"
+                    yield sse({"type": "error", "message": f"Couldn't generate an answer: {detail}."})
+                    return
 
             if top_personal:
                 people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
                 if people:
+                    lead = "\n\n" if collected else ""
                     note = (
-                        f"\n\n💡 This also seems to have come up in a personal conversation "
-                        f"involving {', '.join(people)}. The details are private, but you might "
-                        f"want to talk to them."
+                        f"{lead}💡 This came up in a private conversation involving "
+                        f"{', '.join(people)}. I can't share those details, but you might want to "
+                        f"talk to them."
                     )
                     collected.append(note)
                     yield sse({"type": "token", "text": note})
@@ -435,13 +439,26 @@ def topup_verify(req: TopUpRequest, user: User = Depends(current_user)):
         )
 
 
-# ------------------------------------------------------- admin / governance ---
+# ------------------------------------------------------- documents / governance ---
+def _can_see_doc(user: User, d: Document) -> bool:
+    """Same access rules as retrieval, applied to the document list itself."""
+    if user.role == "admin":
+        return True
+    if d.visibility == "workspace":
+        return True
+    if d.visibility == "management" and user.role == "management":
+        return True
+    return d.visibility == "private" and d.uploader_id == user.id
+
+
 @app.get("/documents")
 def list_documents(user: User = Depends(current_user)):
     with get_session() as s:
         docs = s.exec(
             select(Document).where(Document.workspace_id == user.workspace_id)
         ).all()
+        names = {u.id: u.name for u in s.exec(
+            select(User).where(User.workspace_id == user.workspace_id)).all()}
         return [
             {
                 "id": d.id,
@@ -449,9 +466,12 @@ def list_documents(user: User = Depends(current_user)):
                 "visibility": d.visibility,
                 "is_personal": d.is_personal,
                 "uploader_id": d.uploader_id,
+                "uploader": names.get(d.uploader_id, "?"),
+                "mine": d.uploader_id == user.id,
                 "chunks": d.n_chunks,
             }
             for d in docs
+            if _can_see_doc(user, d)
         ]
 
 

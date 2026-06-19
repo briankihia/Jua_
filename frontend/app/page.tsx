@@ -13,6 +13,8 @@ type Doc = {
   visibility: string;
   is_personal: boolean;
   uploader_id: number;
+  uploader: string;
+  mine: boolean;
   chunks: number;
 };
 
@@ -210,7 +212,7 @@ function ChatApp({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
   const [wallet, setWallet] = useState("");
-  const [note, setNote] = useState("");
+  const [docVersion, setDocVersion] = useState(0);
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
 
@@ -372,16 +374,11 @@ function ChatApp({
         </div>
 
         <div>
-          <UploadPanel onDone={() => setNote("Document indexed ✓")} />
+          <UploadPanel onDone={() => setDocVersion((v) => v + 1)} />
+          <div style={{ height: 16 }} />
+          <DocumentsPanel me={me} version={docVersion} />
           <div style={{ height: 16 }} />
           <TopUpPanel wallet={wallet} setWallet={setWallet} onCredited={setCredits} />
-          {note && <div className="ok" style={{ marginTop: 10 }}>{note}</div>}
-          {me.role === "admin" && (
-            <>
-              <div style={{ height: 16 }} />
-              <AdminPanel meId={me.id} />
-            </>
-          )}
         </div>
       </div>
     </div>
@@ -416,9 +413,10 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
       fd.append("visibility", visibility);
       fd.append("is_personal", String(isPersonal));
       fd.append("participants", participants);
+      const fname = file.name;
       const res = await api.ingest(fd);
-      const auto = res.is_personal && !isPersonal ? " (auto-flagged as personal)" : "";
-      setMsg(`Indexed ${res.chunks} chunks${auto} ✓`);
+      const auto = res.is_personal && !isPersonal ? " · auto-flagged personal" : "";
+      setMsg(`✓ "${fname}" added — ${res.chunks} chunks, ${res.visibility}${auto}. Now searchable below.`);
       setFile(null);
       onDone();
     } catch (e: any) {
@@ -553,17 +551,18 @@ function TopUpPanel({
   );
 }
 
-function AdminPanel({ meId }: { meId: number }) {
+function DocumentsPanel({ me, version }: { me: Me; version: number }) {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [stats, setStats] = useState<any>(null);
+  const isAdmin = me.role === "admin";
 
   async function load() {
     setDocs(await api.documents());
-    api.usage().then(setStats).catch(() => {});
+    if (isAdmin) api.usage().then(setStats).catch(() => {});
   }
   useEffect(() => {
     load();
-  }, [meId]);
+  }, [me.id, version]);
 
   async function promote(d: Doc) {
     await api.updateDoc(d.id, "workspace");
@@ -576,26 +575,36 @@ function AdminPanel({ meId }: { meId: number }) {
 
   return (
     <div className="panel">
-      <h3>Admin · document governance</h3>
-      {docs.length === 0 && <div className="hint">No documents yet.</div>}
+      <h3>{isAdmin ? "Documents · governance" : "Documents"}</h3>
+      {docs.length === 0 && <div className="hint">No documents you can see yet. Upload one above.</div>}
       {docs.map((d) => (
         <div className="doc" key={d.id}>
           <div>
             {d.source} <span className="tag">{d.visibility}</span>
             {d.is_personal && <span className="tag">personal</span>}
+            {d.mine && <span className="tag">yours</span>}
+            {isAdmin && !d.mine && <span className="tag">by {d.uploader}</span>}
           </div>
-          <div className="row">
-            {d.visibility !== "workspace" && (
-              <button className="secondary" onClick={() => promote(d)}>
-                Promote
+          {isAdmin && (
+            <div className="row">
+              {d.visibility !== "workspace" && (
+                <button className="secondary" onClick={() => promote(d)}>
+                  Promote
+                </button>
+              )}
+              <button className="secondary" onClick={() => remove(d)}>
+                Delete
               </button>
-            )}
-            <button className="secondary" onClick={() => remove(d)}>
-              Delete
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       ))}
+      {!isAdmin && docs.length > 0 && (
+        <div className="hint">
+          You see workspace docs + your own private uploads. Admins can promote a doc to the
+          whole workspace.
+        </div>
+      )}
       {stats && (
         <>
           <div className="divider" />
@@ -606,7 +615,7 @@ function AdminPanel({ meId }: { meId: number }) {
           <div className="sources" style={{ marginTop: 8 }}>
             {Object.entries(stats.by_user as Record<string, number>).map(([who, n]) => (
               <span className="chip" key={who}>
-                <b>{who}</b>: {n}
+                <b>{who}</b>: {String(n)}
               </span>
             ))}
           </div>
