@@ -14,19 +14,29 @@ SYSTEM = (
     "in plain language a non-expert can understand."
 )
 
-if settings.openai_api_key:
+# Mistral and OpenAI share the same (OpenAI) wire format, so one client covers both.
+if settings.mistral_api_key:
     from openai import OpenAI
 
-    PROVIDER = "openai"
+    PROVIDER = "openai_compatible"
+    _client = OpenAI(api_key=settings.mistral_api_key, base_url="https://api.mistral.ai/v1")
+    _model = settings.mistral_model
+elif settings.openai_api_key:
+    from openai import OpenAI
+
+    PROVIDER = "openai_compatible"
     _client = OpenAI(api_key=settings.openai_api_key)
+    _model = settings.openai_model
 elif settings.anthropic_api_key:
     from anthropic import Anthropic
 
     PROVIDER = "anthropic"
     _client = Anthropic(api_key=settings.anthropic_api_key)
+    _model = settings.answer_model
 else:
     PROVIDER = "offline"
     _client = None
+    _model = ""
 
 
 def _label(meta: dict) -> str:
@@ -57,22 +67,21 @@ def answer(question: str, hits: list[dict]) -> str:
         return "I don't have anything in the knowledge base about that yet."
     prompt = _prompt(question, hits)
 
-    if PROVIDER == "openai":
+    if PROVIDER == "openai_compatible":
         resp = _client.chat.completions.create(
-            model=settings.openai_model,
+            model=_model,
             max_tokens=600,
             messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
         )
         return resp.choices[0].message.content
     if PROVIDER == "anthropic":
         msg = _client.messages.create(
-            model=settings.answer_model, max_tokens=600, system=SYSTEM,
+            model=_model, max_tokens=600, system=SYSTEM,
             messages=[{"role": "user", "content": prompt}],
         )
         return "".join(b.text for b in msg.content if b.type == "text")
 
-    top = _label(hits[0]["meta"])
-    return f"[offline mode — set OPENAI_API_KEY or ANTHROPIC_API_KEY] Source: {top} [1]. {hits[0]['text'][:400]}"
+    return _extractive(hits)
 
 
 def answer_stream(question: str, hits: list[dict]):
@@ -89,9 +98,9 @@ def answer_stream(question: str, hits: list[dict]):
     produced = False
 
     try:
-        if PROVIDER == "openai":
+        if PROVIDER == "openai_compatible":
             stream = _client.chat.completions.create(
-                model=settings.openai_model, max_tokens=600, stream=True,
+                model=_model, max_tokens=600, stream=True,
                 messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
             )
             for chunk in stream:
@@ -102,7 +111,7 @@ def answer_stream(question: str, hits: list[dict]):
             return
         if PROVIDER == "anthropic":
             with _client.messages.stream(
-                model=settings.answer_model, max_tokens=600, system=SYSTEM,
+                model=_model, max_tokens=600, system=SYSTEM,
                 messages=[{"role": "user", "content": prompt}],
             ) as stream:
                 for text in stream.text_stream:
