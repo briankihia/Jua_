@@ -69,4 +69,4 @@ with get_session() as s:
 
 print("   OK: peer collaboration rules verified successfully")
 
-print("\nALL CHECKS PASSED ✓")
+print("\nALL CHECKS PASSED OK")
