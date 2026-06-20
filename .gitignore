@@ -1,15 +1,30 @@
 # Python
-backend/.venv/
 __pycache__/
-*.pyc
+**/__pycache__/
+*.py[cod]
+*$py.class
+backend/.venv/
+.venv/
+venv/
+ENV/
+env/
 backend/*.db
 backend/chroma_store/
 backend/.env
+.env
 
 # Node
+node_modules/
+**/node_modules/
 frontend/node_modules/
 frontend/.next/
+.next/
+out/
 frontend/.env.local
+.env.local
 
-# misc
+# IDEs and OS
+.vscode/
+.idea/
 .DS_Store
+Thumbs.db

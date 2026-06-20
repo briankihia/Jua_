@@ -12,6 +12,8 @@ services:
         value: sqlite:////data/kuzana_brain.db
       - key: CHROMA_DIR
         value: /data/chroma_store
+      - key: PYTHON_VERSION
+        value: 3.13.1
       - key: MISTRAL_API_KEY
         sync: false # User will input their Mistral API key manually in the Render dashboard
       - key: MISTRAL_MODEL
