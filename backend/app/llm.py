@@ -11,7 +11,10 @@ SYSTEM = (
     "ONLY the numbered context passages provided. Cite the passages you use with inline "
     "markers like [1], [2]. If the context does not contain the answer, say you don't have "
     "that information in the knowledge base — do not invent facts. Keep answers concise and "
-    "in plain language a non-expert can understand."
+    "in plain language a non-expert can understand.\n\n"
+    "Additionally, if the question is operational in nature (asking what to do, how to handle "
+    "a situation, or what steps to follow), you must compile and append a checklist of actionable "
+    "next steps/action items to the end of your response, formatted as a markdown checklist (using '- [ ]')."
 )
 
 # Mistral and OpenAI share the same (OpenAI) wire format, so one client covers both.
