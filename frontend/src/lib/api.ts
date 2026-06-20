@@ -1,4 +1,4 @@
-const BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+const BASE = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 const TOKEN_KEY = "kuzana_token";
 

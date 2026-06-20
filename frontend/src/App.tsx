@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useRef, useState } from "react";
 import { api, getToken, setToken } from "@/lib/api";
 import { connectWallet, faucet, payUsdc } from "@/lib/chain";
@@ -408,6 +406,7 @@ function Typing() {
   );
 }
 
+// ========================================================= UploadPanel ===
 function UploadPanel({ onDone }: { onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [visibility, setVisibility] = useState("private");
@@ -486,6 +485,7 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
   );
 }
 
+// ========================================================== TopUpPanel ===
 function TopUpPanel({
   wallet,
   setWallet,
@@ -564,6 +564,7 @@ function TopUpPanel({
   );
 }
 
+// ====================================================== DocumentsPanel ===
 function DocumentsPanel({ me, version }: { me: Me; version: number }) {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [stats, setStats] = useState<any>(null);
