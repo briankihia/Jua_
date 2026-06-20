@@ -3,7 +3,11 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from .config import settings
 from .models import User, Workspace
 
-engine = create_engine(settings.db_url, connect_args={"check_same_thread": False})
+connect_args = {}
+if settings.db_url.startswith("sqlite"):
+    connect_args = {"check_same_thread": False}
+
+engine = create_engine(settings.db_url, connect_args=connect_args)
 
 
 def init_db() -> None:
