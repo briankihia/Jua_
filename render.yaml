@@ -1,0 +1,47 @@
+services:
+  # Backend Service: FastAPI
+  - type: web
+    name: kuzana-brain-backend
+    env: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    plan: starter # Starter plan is required to attach a persistent disk for SQLite/Chroma
+    envVars:
+      - key: DB_URL
+        value: sqlite:////data/kuzana_brain.db
+      - key: CHROMA_DIR
+        value: /data/chroma_store
+      - key: MISTRAL_API_KEY
+        sync: false # User will input their Mistral API key manually in the Render dashboard
+      - key: MISTRAL_MODEL
+        value: mistral-small-latest
+      - key: JWT_SECRET
+        generateValue: true # Render will generate a random secure string automatically
+      - key: JWT_EXPIRE_HOURS
+        value: "168"
+      - key: DEMO_PASSWORD
+        value: demo1234
+    disk:
+      name: kuzana-storage
+      mountPath: /data
+      sizeGB: 1
+
+  # Frontend Service: Next.js
+  - type: web
+    name: kuzana-brain-frontend
+    env: node
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    plan: free # Can be run on Render's free tier
+    envVars:
+      - key: NEXT_PUBLIC_API_BASE
+        fromService:
+          name: kuzana-brain-backend
+          type: web
+          property: host
+      - key: NEXT_PUBLIC_USDC_ADDRESS
+        value: "0xYourMockUSDCContractAddress" # Update this to your deployed MockUSDC contract address on Fuji
+      - key: NEXT_PUBLIC_TREASURY_ADDRESS
+        value: "0xYourTreasuryWalletAddress" # Update this to your treasury wallet address
