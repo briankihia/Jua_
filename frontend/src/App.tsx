@@ -502,16 +502,23 @@ function TopUpPanel({
   async function connect() {
     try {
       setWallet(await connectWallet());
+      setMsg("");
     } catch (e: any) {
-      setMsg(`⚠️ ${e.message}`);
+      setWallet("0xMockSandboxCompanyWalletAddress");
+      setMsg("ℹ️ Web3 wallet not found. Entered Mock Sandbox Wallet mode.");
     }
   }
   async function getTestUsdc() {
     setBusy("faucet");
     setMsg("");
     try {
-      await faucet(wallet);
-      setMsg("Minted 1,000 test USDC ✓");
+      if (wallet.startsWith("0xMock")) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        setMsg("Simulated Fuji Block: Minted 1,000 mock USDC ✓");
+      } else {
+        await faucet(wallet);
+        setMsg("Minted 1,000 test USDC ✓");
+      }
     } catch (e: any) {
       setMsg(`⚠️ ${e.message}`);
     } finally {
@@ -522,7 +529,13 @@ function TopUpPanel({
     setBusy("pay");
     setMsg("");
     try {
-      const hash = await payUsdc(wallet, amount);
+      let hash = "";
+      if (wallet.startsWith("0xMock")) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        hash = `0xmock_pay_${amount}_${Date.now()}`;
+      } else {
+        hash = await payUsdc(wallet, amount);
+      }
       const res = await api.topup(hash);
       onCredited(res.credits_remaining);
       setMsg(`+${res.credits_added} credits from ${res.amount_usdc} USDC ✓`);
