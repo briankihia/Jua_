@@ -16,8 +16,8 @@ export const fuji = defineChain({
   blockExplorers: { default: { name: "SnowTrace", url: "https://testnet.snowtrace.io" } },
 });
 
-const USDC = process.env.NEXT_PUBLIC_USDC_ADDRESS as `0x${string}`;
-const TREASURY = process.env.NEXT_PUBLIC_TREASURY_ADDRESS as `0x${string}`;
+const USDC = import.meta.env.NEXT_PUBLIC_USDC_ADDRESS as `0x${string}`;
+const TREASURY = import.meta.env.NEXT_PUBLIC_TREASURY_ADDRESS as `0x${string}`;
 
 const ERC20_ABI = [
   {

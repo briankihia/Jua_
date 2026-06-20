@@ -29,14 +29,12 @@ services:
       mountPath: /data
       sizeGB: 1
 
-  # Frontend Service: Next.js
-  - type: web
+  # Frontend Service: React (Vite Static Site)
+  - type: static
     name: kuzana-brain-frontend
-    env: node
     rootDir: frontend
     buildCommand: npm install && npm run build
-    startCommand: npm run start
-    plan: free # Can be run on Render's free tier
+    publishDir: dist
     envVars:
       - key: NEXT_PUBLIC_API_BASE
         fromService:
