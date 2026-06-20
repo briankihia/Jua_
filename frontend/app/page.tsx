@@ -213,6 +213,7 @@ function ChatApp({
   const [error, setError] = useState("");
   const [wallet, setWallet] = useState("");
   const [docVersion, setDocVersion] = useState(0);
+  const [isPrivate, setIsPrivate] = useState(false);
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
 
@@ -238,7 +239,7 @@ function ChatApp({
     setMessages((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "" }]);
     setQuestion("");
     try {
-      const res = await api.queryStream(q);
+      const res = await api.queryStream(q, isPrivate);
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Request failed (${res.status})`);
@@ -369,6 +370,18 @@ function ChatApp({
             <button onClick={() => ask()} disabled={asking}>
               {asking ? "…" : "Ask"}
             </button>
+          </div>
+          <div className="composer-options" style={{ marginTop: 8, marginBottom: 12, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
+            <input
+              type="checkbox"
+              id="private-chat-toggle"
+              checked={isPrivate}
+              onChange={(e) => setIsPrivate(e.target.checked)}
+              style={{ cursor: "pointer" }}
+            />
+            <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
+              Keep this query private (do not share research with peers)
+            </label>
           </div>
           {error && <div className="err">{error}</div>}
         </div>

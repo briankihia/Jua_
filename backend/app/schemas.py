@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 class QueryRequest(BaseModel):
     question: str
+    is_private: bool = False
 
 
 class Source(BaseModel):

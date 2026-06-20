@@ -237,7 +237,14 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                 "I don't have anything about that in the knowledge base yet. "
                 "Try rephrasing, or upload a document that covers it."
             )
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question))
+            collaborators = _find_collaborators(s, ws.id, user.id, req.question)
+            if collaborators:
+                who = ", ".join(collaborators)
+                msg += (
+                    f"\n\n👥 {who} has/have also researched a similar topic. "
+                    f"You might want to collaborate with them!"
+                )
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private))
             s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg))
             s.commit()
             return QueryResponse(answer=msg, sources=[], credits_remaining=ws.credit_balance)
@@ -252,6 +259,14 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                     f"\n\n💡 This also seems to have come up in a personal conversation "
                     f"involving {who}. The details are private, but you might want to talk to them."
                 )
+
+        collaborators = _find_collaborators(s, ws.id, user.id, req.question)
+        if collaborators:
+            who = ", ".join(collaborators)
+            answer_text += (
+                f"\n\n👥 {who} has/have also researched a similar topic. "
+                f"You might want to collaborate with them!"
+            )
 
         # Deduct one credit and record usage.
         ws.credit_balance -= 1
@@ -268,7 +283,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             )
             for i, h in enumerate(public_hits)
         ]
-        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question))
+        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private))
         s.add(
             ChatMessage(
                 workspace_id=ws.id,
@@ -309,7 +324,7 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             ]
             top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private))
 
             # Guardrail: nothing relevant -> don't charge.
             if not public_hits and not top_personal:
@@ -317,6 +332,13 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                     "I don't have anything about that in the knowledge base yet. "
                     "Try rephrasing, or upload a document that covers it."
                 )
+                collaborators = _find_collaborators(s, ws.id, user.id, req.question)
+                if collaborators:
+                    who = ", ".join(collaborators)
+                    msg += (
+                        f"\n\n👥 {who} has/have also researched a similar topic. "
+                        f"You might want to collaborate with them!"
+                    )
                 yield sse({"type": "token", "text": msg})
                 s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg))
                 s.commit()
@@ -349,6 +371,17 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                     )
                     collected.append(note)
                     yield sse({"type": "token", "text": note})
+
+            collaborators = _find_collaborators(s, ws.id, user.id, req.question)
+            if collaborators:
+                who = ", ".join(collaborators)
+                lead = "\n\n" if collected else ""
+                note = (
+                    f"{lead}👥 {who} has/have also researched a similar topic. "
+                    f"You might want to collaborate with them!"
+                )
+                collected.append(note)
+                yield sse({"type": "token", "text": note})
 
             ws.credit_balance -= 1
             s.add(ws)
@@ -388,6 +421,65 @@ def _participants_for(s, doc_ids: list[int]) -> list[str]:
         if doc and doc.participants:
             names += [p.strip() for p in doc.participants.split(",") if p.strip()]
     return list(dict.fromkeys(names))
+
+
+def _find_collaborators(s, workspace_id: int, current_user_id: int, question: str) -> list[str]:
+    """Find names of other users in the workspace who have asked similar questions in public chats."""
+    import numpy as np
+    from sqlmodel import select
+    from .models import ChatMessage, User
+
+    # Query all user messages in the workspace from other users that were not private
+    stmt = (
+        select(ChatMessage.content, User.name)
+        .join(User, ChatMessage.user_id == User.id)
+        .where(ChatMessage.workspace_id == workspace_id)
+        .where(ChatMessage.role == "user")
+        .where(ChatMessage.is_private == False)
+        .where(ChatMessage.user_id != current_user_id)
+    )
+    results = s.exec(stmt).all()
+    if not results:
+        return []
+
+    # Group by user to collect their unique questions
+    user_questions = {}
+    for content, name in results:
+        q_text = content.strip()
+        if q_text:
+            user_questions.setdefault(name, set()).add(q_text)
+
+    # De-duplicate questions globally to minimize embedding calculations
+    unique_questions = list(set(q for questions in user_questions.values() for q in questions))
+    if not unique_questions:
+        return []
+
+    # Get embeddings for the unique questions and the current question
+    try:
+        q_embs = rag.embed(unique_questions)
+        curr_emb = rag.embed([question])[0]
+    except Exception:
+        return []
+
+    # Compute cosine similarities (dot product of normalized embeddings)
+    similarities = np.dot(q_embs, curr_emb)
+
+    # Find matching questions (similarity >= 0.60)
+    matching_questions = {
+        unique_questions[i] for i, sim in enumerate(similarities)
+        if sim >= 0.60
+    }
+    if not matching_questions:
+        return []
+
+    # Find which users asked any of the matching questions
+    collaborators = []
+    for name, questions in user_questions.items():
+        if questions & matching_questions:
+            collaborators.append(name)
+
+    return sorted(list(set(collaborators)))
+
 
 
 @app.get("/history")

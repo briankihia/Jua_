@@ -38,4 +38,35 @@ hits4 = rag.retrieve("why is the cohort kickoff moving?", 1, 12, ["workspace"], 
 personal = [h for h in hits4 if h["meta"]["is_personal"]]
 print(f"   personal hits flagged: {len(personal)}")
 
+print("5. Peer collaboration testing...")
+from app.db import init_db, get_session
+from app.models import ChatMessage, User
+from app.main import _find_collaborators
+from sqlmodel import select
+
+init_db()
+
+with get_session() as s:
+    ceez = s.exec(select(User).where(User.email == "ceez@kuzana.co")).one()
+    kyle = s.exec(select(User).where(User.email == "kyle@kuzana.co")).one()
+    felicity = s.exec(select(User).where(User.email == "felicity@kuzana.co")).one()
+
+    # Ceez asks a public question
+    s.add(ChatMessage(workspace_id=ceez.workspace_id, user_id=ceez.id, role="user", content="How do I get a refund?", is_private=False))
+    # Kyle asks a private question
+    s.add(ChatMessage(workspace_id=kyle.workspace_id, user_id=kyle.id, role="user", content="How do I access the office on weekends?", is_private=True))
+    s.commit()
+
+    # Felicity asks a question similar to Ceez's public question ("refund policy")
+    collabs_refund = _find_collaborators(s, felicity.workspace_id, felicity.id, "what is the refund policy?")
+    print(f"   Collaborators for refund policy search: {collabs_refund}")
+    assert "Ceez" in collabs_refund, "Ceez should be returned as collaborator since his query was public"
+
+    # Felicity asks a question similar to Kyle's private question ("weekend office work")
+    collabs_office = _find_collaborators(s, felicity.workspace_id, felicity.id, "can I work in the office on saturday?")
+    print(f"   Collaborators for office access search: {collabs_office}")
+    assert "Kyle" not in collabs_office, "Kyle should not be returned as collaborator because his query was private"
+
+print("   OK: peer collaboration rules verified successfully")
+
 print("\nALL CHECKS PASSED ✓")

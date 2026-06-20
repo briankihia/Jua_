@@ -44,17 +44,17 @@ export const api = {
 
   me: () => fetch(`${BASE}/me`, { headers: headers() }).then(handle),
   history: () => fetch(`${BASE}/history`, { headers: headers() }).then(handle),
-  query: (question: string) =>
+  query: (question: string, isPrivate: boolean) =>
     fetch(`${BASE}/query`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, is_private: isPrivate }),
     }).then(handle),
-  queryStream: (question: string) =>
+  queryStream: (question: string, isPrivate: boolean) =>
     fetch(`${BASE}/query/stream`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, is_private: isPrivate }),
     }),
   ingest: (form: FormData) =>
     fetch(`${BASE}/ingest`, { method: "POST", headers: headers(), body: form }).then(handle),

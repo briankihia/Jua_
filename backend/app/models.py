@@ -70,4 +70,5 @@ class ChatMessage(SQLModel, table=True):
     role: str  # "user" | "assistant"
     content: str
     sources: str = ""  # JSON string of cited sources
+    is_private: bool = Field(default=False)
     created_at: datetime = Field(default_factory=_now)
