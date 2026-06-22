@@ -92,23 +92,54 @@ def _auth_payload(s, user: User) -> AuthResponse:
     )
 
 
-@app.post("/auth/signup", response_model=AuthResponse)
+@app.get("/auth/companies")
+def get_companies():
+    """Retrieve list of active workspaces for signup dropdown."""
+    with get_session() as s:
+        ws = s.exec(select(Workspace).where(Workspace.is_active == True)).all()
+        return [{"id": w.id, "name": w.name} for w in ws]
+
+
+@app.post("/auth/signup")
 def signup(req: SignupRequest):
     with get_session() as s:
         if s.exec(select(User).where(User.email == req.email.lower())).first():
             raise HTTPException(409, "An account with that email already exists.")
-        ws = Workspace(name=req.workspace_name, tier="free",
-                       credit_balance=settings.free_tier_credits)
-        s.add(ws)
-        s.commit()
-        s.refresh(ws)
+        
+        ws = s.get(Workspace, req.workspace_id)
+        if not ws or not ws.is_active:
+            raise HTTPException(404, "Selected company is invalid or inactive.")
+
+        # Domain verification
+        email_domain = req.email.split("@")[-1].lower().strip()
+        allowed = [d.strip().lower() for d in ws.allowed_domains.split(",") if d.strip()]
+        if allowed and email_domain not in allowed:
+            raise HTTPException(403, f"Your email domain (@{email_domain}) is not authorized for {ws.name}.")
+
+        # First user is admin, subsequent users are pending_approval members
+        has_users = s.exec(select(User).where(User.workspace_id == ws.id)).first() is not None
+        if not has_users:
+            role = "admin"
+            status = "active"
+        else:
+            role = "member"
+            status = "pending_approval"
+
         user = User(
-            workspace_id=ws.id, name=req.name, email=req.email.lower(),
-            password_hash=hash_password(req.password), role="admin",  # creator owns the workspace
+            workspace_id=ws.id,
+            name=req.name,
+            email=req.email.lower(),
+            password_hash=hash_password(req.password),
+            role=role,
+            status=status,
         )
         s.add(user)
         s.commit()
         s.refresh(user)
+
+        if status == "pending_approval":
+            raise HTTPException(403, "SUCCESS_PENDING_APPROVAL: Registration successful! Your account is pending approval by your company's administrator.")
+
         return _auth_payload(s, user)
 
 
@@ -118,6 +149,8 @@ def login(req: LoginRequest):
         user = s.exec(select(User).where(User.email == req.email.lower())).first()
         if not user or not verify_password(req.password, user.password_hash):
             raise HTTPException(401, "Incorrect email or password.")
+        if user.status == "pending_approval":
+            raise HTTPException(403, "Your account is pending approval by your company's administrator.")
         return _auth_payload(s, user)
 
 
@@ -621,3 +654,50 @@ def usage(user: User = Depends(current_user)):
                 for r in rows[:10]
             ],
         }
+
+
+# ------------------------------------------------------------- admin governance ---
+@app.get("/admin/pending-users")
+def get_pending_users(user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        pending = s.exec(
+            select(User)
+            .where(User.workspace_id == user.workspace_id)
+            .where(User.status == "pending_approval")
+            .order_by(User.id.desc())
+        ).all()
+        return [
+            {
+                "id": u.id,
+                "name": u.name,
+                "email": u.email,
+                "created_at": u.created_at.isoformat() if u.created_at else None,
+            }
+            for u in pending
+        ]
+
+
+@app.post("/admin/users/{target_user_id}/approve")
+def approve_user(target_user_id: int, user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        target = s.get(User, target_user_id)
+        if not target or target.workspace_id != user.workspace_id:
+            raise HTTPException(404, "User not found in your workspace.")
+        target.status = "active"
+        s.add(target)
+        s.commit()
+        return {"status": "approved", "user_id": target_user_id}
+
+
+@app.post("/admin/users/{target_user_id}/reject")
+def reject_user(target_user_id: int, user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        target = s.get(User, target_user_id)
+        if not target or target.workspace_id != user.workspace_id:
+            raise HTTPException(404, "User not found in your workspace.")
+        s.delete(target)
+        s.commit()
+        return {"status": "rejected", "user_id": target_user_id}

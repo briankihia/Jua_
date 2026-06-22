@@ -38,7 +38,7 @@ class SignupRequest(BaseModel):
     name: str
     email: str
     password: str
-    workspace_name: str
+    workspace_id: int
 
 
 class LoginRequest(BaseModel):

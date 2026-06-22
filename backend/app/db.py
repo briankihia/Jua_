@@ -1,4 +1,5 @@
 from sqlmodel import Session, SQLModel, create_engine, select
+from sqlalchemy import text
 
 from .config import settings
 from .models import User, Workspace
@@ -12,6 +13,45 @@ engine = create_engine(settings.db_url, connect_args=connect_args)
 
 def init_db() -> None:
     SQLModel.metadata.create_all(engine)
+    
+    # Run manual migrations on SQLite for dynamic columns
+    with Session(engine) as s:
+        # Check workspace.allowed_domains
+        try:
+            s.execute(text("SELECT allowed_domains FROM workspace LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE workspace ADD COLUMN allowed_domains VARCHAR(255) DEFAULT ''"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error allowed_domains: {e}")
+                s.rollback()
+
+        # Check workspace.is_active
+        try:
+            s.execute(text("SELECT is_active FROM workspace LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE workspace ADD COLUMN is_active BOOLEAN DEFAULT 1"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error is_active: {e}")
+                s.rollback()
+
+        # Check user.status
+        try:
+            s.execute(text("SELECT status FROM user LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE user ADD COLUMN status VARCHAR(50) DEFAULT 'active'"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error status: {e}")
+                s.rollback()
+
     _seed_demo()
 
 
@@ -20,23 +60,52 @@ def get_session() -> Session:
 
 
 def _seed_demo() -> None:
-    """Seed one demo workspace (Jua) with one member per role."""
+    """Seed demo workspaces and members."""
     with Session(engine) as s:
-        existing = s.exec(select(Workspace)).first()
-        if existing:
-            return
-        from .auth import hash_password
+        # Check and seed Jua
+        jua = s.exec(select(Workspace).where(Workspace.name == "Jua")).first()
+        if not jua:
+            ws_jua = Workspace(
+                name="Jua",
+                allowed_domains="jua.co",
+                tier="org",
+                credit_balance=settings.free_tier_credits
+            )
+            s.add(ws_jua)
+            s.commit()
+            s.refresh(ws_jua)
+            
+            from .auth import hash_password
+            pw = hash_password(settings.demo_password)
+            members = [
+                User(workspace_id=ws_jua.id, name="Ceez", email="ceez@jua.co", role="admin", password_hash=pw, status="active"),
+                User(workspace_id=ws_jua.id, name="Felicity", email="felicity@jua.co", role="management", password_hash=pw, status="active"),
+                User(workspace_id=ws_jua.id, name="Kyle", email="kyle@jua.co", role="member", password_hash=pw, status="active"),
+            ]
+            for m in members:
+                s.add(m)
+            s.commit()
 
-        ws = Workspace(name="Jua", tier="org", credit_balance=settings.free_tier_credits)
-        s.add(ws)
-        s.commit()
-        s.refresh(ws)
-        pw = hash_password(settings.demo_password)
-        members = [
-            User(workspace_id=ws.id, name="Ceez", email="ceez@jua.co", role="admin", password_hash=pw),
-            User(workspace_id=ws.id, name="Felicity", email="felicity@jua.co", role="management", password_hash=pw),
-            User(workspace_id=ws.id, name="Kyle", email="kyle@jua.co", role="member", password_hash=pw),
-        ]
-        for m in members:
-            s.add(m)
-        s.commit()
+        # Check and seed Acme Corp
+        acme = s.exec(select(Workspace).where(Workspace.name == "Acme Corp")).first()
+        if not acme:
+            ws_acme = Workspace(
+                name="Acme Corp",
+                allowed_domains="acme.com",
+                tier="free",
+                credit_balance=20
+            )
+            s.add(ws_acme)
+            s.commit()
+
+        # Check and seed Globex
+        globex = s.exec(select(Workspace).where(Workspace.name == "Globex")).first()
+        if not globex:
+            ws_globex = Workspace(
+                name="Globex",
+                allowed_domains="globex.com",
+                tier="free",
+                credit_balance=20
+            )
+            s.add(ws_globex)
+            s.commit()
