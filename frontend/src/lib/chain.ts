@@ -37,6 +37,13 @@ const ERC20_ABI = [
     inputs: [],
     outputs: [],
   },
+  {
+    type: "function",
+    name: "balanceOf",
+    stateMutability: "view",
+    inputs: [{ name: "account", type: "address" }],
+    outputs: [{ type: "uint256" }],
+  },
 ] as const;
 
 function eth() {
@@ -82,14 +89,42 @@ function clients(account: string) {
   return { wallet, pub };
 }
 
+/** Get USDC balance of the connected wallet. */
+export async function getUsdcBalance(account: string): Promise<number> {
+  if (account.startsWith("0xMock")) {
+    return 1000.0;
+  }
+  const { pub } = clients(account);
+  try {
+    const balance = await pub.readContract({
+      address: USDC,
+      abi: ERC20_ABI,
+      functionName: "balanceOf",
+      args: [getAddress(account)],
+    });
+    return Number(balance) / 10 ** 6;
+  } catch (e) {
+    console.error("Failed to read USDC balance on-chain:", e);
+    return 0.0;
+  }
+}
+
 /** Mint test USDC to the connected wallet. */
 export async function faucet(account: string): Promise<string> {
-  const { wallet } = clients(account);
-  return wallet.writeContract({ address: USDC, abi: ERC20_ABI, functionName: "faucet" });
+  if (account.startsWith("0xMock")) {
+    return `0xmock_faucet_${Date.now()}`;
+  }
+  const { wallet, pub } = clients(account);
+  const hash = await wallet.writeContract({ address: USDC, abi: ERC20_ABI, functionName: "faucet" });
+  await pub.waitForTransactionReceipt({ hash });
+  return hash;
 }
 
 /** Transfer `usdcAmount` USDC to the treasury; returns the tx hash once mined. */
 export async function payUsdc(account: string, usdcAmount: number): Promise<string> {
+  if (account.startsWith("0xMock")) {
+    return `0xmock_pay_${usdcAmount}_${Date.now()}`;
+  }
   const { wallet, pub } = clients(account);
   const value = parseUnits(String(usdcAmount), 6);
   const hash = await wallet.writeContract({

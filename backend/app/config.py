@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # conversation is still worth pointing the user toward.
     pii_min_similarity: float = 0.18
 
-    db_url: str = "sqlite:///kuzana_brain.db"
+    db_url: str = "sqlite:///jua.db"
     chroma_dir: str = "./chroma_store"
 
     # Auth (change jwt_secret in production)

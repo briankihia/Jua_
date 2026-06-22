@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, getToken, setToken } from "@/lib/api";
-import { connectWallet, faucet, payUsdc } from "@/lib/chain";
+import { connectWallet, faucet, payUsdc, getUsdcBalance } from "@/lib/chain";
 
 type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
 type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
@@ -121,7 +121,7 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
     <div className="auth-wrap">
       <div className="panel auth-card">
         <div className="brand" style={{ marginBottom: 6 }}>
-          <span className="dot" /> Kuzana Brain
+          <span className="dot" /> Jua
         </div>
         <div className="hint" style={{ marginBottom: 16 }}>
           Ask your organisation anything. Cited answers, paid for on Avalanche.
@@ -170,7 +170,7 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
           <>
             <div className="divider" />
             <div className="hint" style={{ marginBottom: 8 }}>
-              Or try the demo — one click logs you in as a Kuzana team member:
+              Or try the demo — one click logs you in as a Jua team member:
             </div>
             <div className="examples">
               {demo.users.map((u) => (
@@ -295,7 +295,7 @@ function ChatApp({
     <div className="app">
       <div className="topbar">
         <div className="brand">
-          <span className="dot" /> Kuzana Brain
+          <span className="dot" /> Jua
         </div>
         <div className="right">
           <span className="hint">{workspace}</span>
@@ -319,13 +319,13 @@ function ChatApp({
 
       <div className="grid">
         <div className="panel">
-          <h3>Ask the Brain · {me.name} ({me.role})</h3>
+          <h3>Ask Jua · {me.name} ({me.role})</h3>
           <div className="chat" ref={chatRef}>
             {messages.length === 0 && (
               <div className="empty">
                 <div className="hint">
                   Ask anything about your organisation. Answers are grounded in your documents and
-                  cited — and the Brain says “I don’t know” rather than guessing.
+                  cited — and Jua says “I don’t know” rather than guessing.
                 </div>
                 <div className="examples">
                   {EXAMPLES.map((ex) => (
@@ -498,14 +498,37 @@ function TopUpPanel({
   const [amount, setAmount] = useState(1);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
+  const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
+
+  async function updateBalance(address: string) {
+    if (!address) return;
+    try {
+      const bal = await getUsdcBalance(address);
+      setUsdcBalance(bal);
+    } catch (e) {
+      console.error("Error fetching USDC balance:", e);
+    }
+  }
+
+  useEffect(() => {
+    if (wallet) {
+      updateBalance(wallet);
+    } else {
+      setUsdcBalance(null);
+    }
+  }, [wallet]);
 
   async function connect() {
     try {
-      setWallet(await connectWallet());
+      const addr = await connectWallet();
+      setWallet(addr);
       setMsg("");
+      await updateBalance(addr);
     } catch (e: any) {
-      setWallet("0xMockSandboxCompanyWalletAddress");
+      const mockAddr = "0xMockSandboxCompanyWalletAddress";
+      setWallet(mockAddr);
       setMsg("ℹ️ Web3 wallet not found. Entered Mock Sandbox Wallet mode.");
+      await updateBalance(mockAddr);
     }
   }
   async function getTestUsdc() {
@@ -515,9 +538,12 @@ function TopUpPanel({
       if (wallet.startsWith("0xMock")) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
         setMsg("Simulated Fuji Block: Minted 1,000 mock USDC ✓");
+        await updateBalance(wallet);
       } else {
-        await faucet(wallet);
-        setMsg("Minted 1,000 test USDC ✓");
+        setMsg("Confirming faucet request... Please confirm the transaction in your wallet.");
+        const hash = await faucet(wallet);
+        setMsg(`Fuji Block confirmed! Minted 1,000 test USDC ✓ (Tx: ${hash.slice(0, 8)}...)`);
+        await updateBalance(wallet);
       }
     } catch (e: any) {
       setMsg(`⚠️ ${e.message}`);
@@ -534,11 +560,14 @@ function TopUpPanel({
         await new Promise((resolve) => setTimeout(resolve, 2000));
         hash = `0xmock_pay_${amount}_${Date.now()}`;
       } else {
+        setMsg(`Initiating payment of ${amount} USDC... Please confirm the transaction in your wallet.`);
         hash = await payUsdc(wallet, amount);
+        setMsg("Fuji Block confirmed! Verifying on-chain payment in the backend...");
       }
       const res = await api.topup(hash);
       onCredited(res.credits_remaining);
       setMsg(`+${res.credits_added} credits from ${res.amount_usdc} USDC ✓`);
+      await updateBalance(wallet);
     } catch (e: any) {
       setMsg(`⚠️ ${e.message}`);
     } finally {
@@ -555,8 +584,13 @@ function TopUpPanel({
         </button>
       ) : (
         <>
-          <div className="hint">
-            Wallet: {wallet.slice(0, 6)}…{wallet.slice(-4)}
+          <div className="hint" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>Wallet: {wallet.slice(0, 6)}…{wallet.slice(-4)}</span>
+            {usdcBalance !== null && (
+              <span className="tag" style={{ border: "1px solid var(--good)", color: "var(--good)" }}>
+                {usdcBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC
+              </span>
+            )}
           </div>
           <div className="field" style={{ marginTop: 10 }}>
             <label>Amount (USDC) — 100 credits each</label>

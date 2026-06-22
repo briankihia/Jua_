@@ -1,6 +1,6 @@
 const BASE = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
-const TOKEN_KEY = "kuzana_token";
+const TOKEN_KEY = "jua_token";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;

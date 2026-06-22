@@ -1,7 +1,7 @@
 services:
   # Backend Service: FastAPI
   - type: web
-    name: kuzana-brain-backend
+    name: jua-backend
     env: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -31,14 +31,14 @@ services:
 
   # Frontend Service: React (Vite Static Site)
   - type: static
-    name: kuzana-brain-frontend
+    name: jua-frontend
     rootDir: frontend
     buildCommand: npm install && npm run build
     publishDir: dist
     envVars:
       - key: NEXT_PUBLIC_API_BASE
         fromService:
-          name: kuzana-brain-backend
+          name: jua-backend
           type: web
           property: host
       - key: NEXT_PUBLIC_USDC_ADDRESS

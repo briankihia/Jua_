@@ -1,4 +1,4 @@
-# Kuzana Brain — Architecture
+# Jua — Architecture
 
 ## System overview
 

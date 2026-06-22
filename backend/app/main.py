@@ -31,7 +31,7 @@ from .schemas import (
     VisibilityUpdate,
 )
 
-app = FastAPI(title="Kuzana Brain")
+app = FastAPI(title="Jua")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -140,7 +140,7 @@ def demo_users():
             "password": settings.demo_password,
             "users": [
                 {"name": u.name, "role": u.role, "email": u.email}
-                for u in s.exec(select(User).where(User.email.like("%@kuzana.co"))).all()
+                for u in s.exec(select(User).where(User.email.like("%@jua.co"))).all()
             ],
         }
 
