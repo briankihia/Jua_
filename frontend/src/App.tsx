@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, getToken, setToken } from "@/lib/api";
 import { connectWallet, faucet, payUsdc, getUsdcBalance } from "@/lib/chain";
+import Homepage from "./Homepage";
 
 type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
 type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
@@ -22,6 +23,7 @@ export default function Page() {
   const [workspace, setWorkspace] = useState("");
   const [credits, setCredits] = useState(0);
   const [messages, setMessages] = useState<Msg[]>([]);
+  const [showAuthModal, setShowAuthModal] = useState<"login" | "signup" | null>(null);
 
   async function loadSession() {
     const data = await api.me();
@@ -50,11 +52,23 @@ export default function Page() {
   if (!ready) return <div className="app" />;
   if (!me)
     return (
-      <AuthScreen
-        onAuthed={async () => {
-          await loadSession();
-        }}
-      />
+      <>
+        <Homepage onShowAuth={(mode) => setShowAuthModal(mode)} />
+        {showAuthModal && (
+          <div className="modal-overlay" onClick={() => setShowAuthModal(null)}>
+            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+              <button className="modal-close" onClick={() => setShowAuthModal(null)}>×</button>
+              <AuthScreen
+                initialMode={showAuthModal}
+                onAuthed={async () => {
+                  setShowAuthModal(null);
+                  await loadSession();
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </>
     );
 
   return (
@@ -72,8 +86,8 @@ export default function Page() {
 }
 
 // ============================================================ Auth screen ===
-function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promise<void>; initialMode?: "login" | "signup" }) {
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -83,6 +97,10 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
   const [err, setErr] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   useEffect(() => {
     api.demoUsers().then(setDemo).catch(() => {});
