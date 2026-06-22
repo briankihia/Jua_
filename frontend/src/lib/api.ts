@@ -28,7 +28,8 @@ async function handle(res: Response) {
 }
 
 export const api = {
-  signup: (body: { name: string; email: string; password: string; workspace_name: string }) =>
+  getCompanies: () => fetch(`${BASE}/auth/companies`).then(handle),
+  signup: (body: { name: string; email: string; password: string; workspace_id: number }) =>
     fetch(`${BASE}/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -41,6 +42,11 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }).then(handle),
   demoUsers: () => fetch(`${BASE}/demo/users`).then(handle),
+  getPendingUsers: () => fetch(`${BASE}/admin/pending-users`, { headers: headers() }).then(handle),
+  approveUser: (id: number) =>
+    fetch(`${BASE}/admin/users/${id}/approve`, { method: "POST", headers: headers() }).then(handle),
+  rejectUser: (id: number) =>
+    fetch(`${BASE}/admin/users/${id}/reject`, { method: "POST", headers: headers() }).then(handle),
 
   me: () => fetch(`${BASE}/me`, { headers: headers() }).then(handle),
   history: () => fetch(`${BASE}/history`, { headers: headers() }).then(handle),

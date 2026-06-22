@@ -17,6 +17,8 @@ def _now() -> datetime:
 class Workspace(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
+    allowed_domains: str = ""  # Comma-separated list of approved domains, e.g. "jua.co, jua.io"
+    is_active: bool = Field(default=True)
     tier: str = "free"
     credit_balance: int = 0
     created_at: datetime = Field(default_factory=_now)
@@ -30,6 +32,7 @@ class User(SQLModel, table=True):
     password_hash: str = ""
     role: str = "member"
     wallet_address: str = ""
+    status: str = "active"  # "active" or "pending_approval"
     created_at: datetime = Field(default_factory=_now)
 
 

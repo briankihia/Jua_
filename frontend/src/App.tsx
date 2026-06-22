@@ -77,27 +77,57 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [ws, setWs] = useState("");
+  const [companies, setCompanies] = useState<{ id: number; name: string }[]>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<number | "">("");
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const [err, setErr] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api.demoUsers().then(setDemo).catch(() => {});
+    api.getCompanies()
+      .then((list) => {
+        setCompanies(list);
+        if (list.length > 0) {
+          setSelectedCompanyId(list[0].id);
+        }
+      })
+      .catch((e) => console.error("Error loading companies:", e));
   }, []);
 
   async function submit() {
     setErr("");
+    setSuccessMsg("");
     setBusy(true);
     try {
-      const res =
-        mode === "login"
-          ? await api.login(email, password)
-          : await api.signup({ name, email, password, workspace_name: ws });
-      setToken(res.token);
-      await onAuthed();
+      if (mode === "signup" && !selectedCompanyId) {
+        throw new Error("Please select a company.");
+      }
+      if (mode === "login") {
+        const res = await api.login(email, password);
+        setToken(res.token);
+        await onAuthed();
+      } else {
+        await api.signup({
+          name,
+          email,
+          password,
+          workspace_id: Number(selectedCompanyId),
+        });
+        setSuccessMsg("Account created! Please log in.");
+        setMode("login");
+      }
     } catch (e: any) {
-      setErr(e.message);
+      if (e.message && e.message.includes("SUCCESS_PENDING_APPROVAL:")) {
+        const msg = e.message.replace("SUCCESS_PENDING_APPROVAL:", "").trim();
+        setSuccessMsg(msg);
+        setEmail("");
+        setPassword("");
+        setName("");
+      } else {
+        setErr(e.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -105,6 +135,7 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
 
   async function quick(u: Me) {
     setErr("");
+    setSuccessMsg("");
     setBusy(true);
     try {
       const res = await api.login(u.email, demo.password);
@@ -128,10 +159,10 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
         </div>
 
         <div className="tabs">
-          <button className={mode === "login" ? "tab active" : "tab"} onClick={() => setMode("login")}>
+          <button className={mode === "login" ? "tab active" : "tab"} onClick={() => { setMode("login"); setErr(""); setSuccessMsg(""); }}>
             Log in
           </button>
-          <button className={mode === "signup" ? "tab active" : "tab"} onClick={() => setMode("signup")}>
+          <button className={mode === "signup" ? "tab active" : "tab"} onClick={() => { setMode("signup"); setErr(""); setSuccessMsg(""); }}>
             Sign up
           </button>
         </div>
@@ -143,8 +174,19 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="field">
-              <label>Workspace / company name</label>
-              <input type="text" value={ws} onChange={(e) => setWs(e.target.value)} />
+              <label>Authorized Company</label>
+              <select
+                value={selectedCompanyId}
+                onChange={(e) => setSelectedCompanyId(Number(e.target.value))}
+                style={{ width: "100%", background: "var(--panel-2)", color: "var(--text)" }}
+              >
+                <option value="" disabled>-- Select Company --</option>
+                {companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </>
         )}
@@ -162,9 +204,10 @@ function AuthScreen({ onAuthed }: { onAuthed: () => Promise<void> }) {
           />
         </div>
         <button onClick={submit} disabled={busy} style={{ width: "100%" }}>
-          {busy ? "…" : mode === "login" ? "Log in" : "Create workspace"}
+          {busy ? "…" : mode === "login" ? "Log in" : "Sign up"}
         </button>
         {err && <div className="err">{err}</div>}
+        {successMsg && <div className="ok" style={{ color: "var(--good)" }}>{successMsg}</div>}
 
         {demo.users.length > 0 && (
           <>
@@ -387,6 +430,12 @@ function ChatApp({
         <div>
           <UploadPanel onDone={() => setDocVersion((v) => v + 1)} />
           <div style={{ height: 16 }} />
+          {me.role === "admin" && (
+            <>
+              <ApprovalsPanel />
+              <div style={{ height: 16 }} />
+            </>
+          )}
           <DocumentsPanel me={me} version={docVersion} />
           <div style={{ height: 16 }} />
           <TopUpPanel wallet={wallet} setWallet={setWallet} onCredited={setCredits} />
@@ -682,6 +731,90 @@ function DocumentsPanel({ me, version }: { me: Me; version: number }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+
+// ======================================================= ApprovalsPanel ===
+function ApprovalsPanel() {
+  const [pending, setPending] = useState<{ id: number; name: string; email: string }[]>([]);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [msg, setMsg] = useState("");
+
+  async function load() {
+    try {
+      const list = await api.getPendingUsers();
+      setPending(list);
+    } catch (e: any) {
+      console.error("Error loading pending users:", e);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function approve(id: number) {
+    setBusy(id);
+    setMsg("");
+    try {
+      await api.approveUser(id);
+      setMsg("Colleague approved successfully ✓");
+      await load();
+    } catch (e: any) {
+      setMsg(`⚠️ ${e.message}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function reject(id: number) {
+    setBusy(id);
+    setMsg("");
+    try {
+      await api.rejectUser(id);
+      setMsg("Colleague request rejected ✓");
+      await load();
+    } catch (e: any) {
+      setMsg(`⚠️ ${e.message}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h3>Colleague Approvals</h3>
+      {pending.length === 0 && (
+        <div className="hint" style={{ padding: "4px 0" }}>No pending approvals. Your workspace is fully in sync!</div>
+      )}
+      {pending.map((p) => (
+        <div className="doc" key={p.id} style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch", padding: "10px 0" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <span style={{ fontWeight: 600 }}>{p.name}</span>
+            <span style={{ fontSize: 11, color: "var(--muted)" }}>{p.email}</span>
+          </div>
+          <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+            <button
+              className="secondary"
+              onClick={() => reject(p.id)}
+              disabled={busy !== null}
+              style={{ padding: "4px 10px", fontSize: 12, height: "auto" }}
+            >
+              Reject
+            </button>
+            <button
+              onClick={() => approve(p.id)}
+              disabled={busy !== null}
+              style={{ padding: "4px 12px", fontSize: 12, height: "auto" }}
+            >
+              {busy === p.id ? "…" : "Approve"}
+            </button>
+          </div>
+        </div>
+      ))}
+      {msg && <div className={msg.startsWith("⚠️") ? "err" : "ok"} style={{ marginTop: 8 }}>{msg}</div>}
     </div>
   );
 }
