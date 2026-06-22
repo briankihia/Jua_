@@ -47,9 +47,9 @@ from sqlmodel import select
 init_db()
 
 with get_session() as s:
-    ceez = s.exec(select(User).where(User.email == "ceez@kuzana.co")).one()
-    kyle = s.exec(select(User).where(User.email == "kyle@kuzana.co")).one()
-    felicity = s.exec(select(User).where(User.email == "felicity@kuzana.co")).one()
+    ceez = s.exec(select(User).where(User.email == "ceez@jua.co")).one()
+    kyle = s.exec(select(User).where(User.email == "kyle@jua.co")).one()
+    felicity = s.exec(select(User).where(User.email == "felicity@jua.co")).one()
 
     # Ceez asks a public question
     s.add(ChatMessage(workspace_id=ceez.workspace_id, user_id=ceez.id, role="user", content="How do I get a refund?", is_private=False))

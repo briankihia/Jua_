@@ -7,7 +7,7 @@ the pipeline stays testable.
 from .config import settings
 
 SYSTEM = (
-    "You are Kuzana Brain, an internal knowledge assistant. Answer the question using "
+    "You are Jua, an internal knowledge assistant. Answer the question using "
     "ONLY the numbered context passages provided. Cite the passages you use with inline "
     "markers like [1], [2]. If the context does not contain the answer, say you don't have "
     "that information in the knowledge base — do not invent facts. Keep answers concise and "

@@ -1,16 +1,16 @@
-# Kuzana Brain 🧠 — institutional knowledge, paid for on Avalanche
+# Jua 🧠 — institutional knowledge, paid for on Avalanche
 
 An internal "company Brain": ask plain-language questions, get **cited** answers
 grounded in your organisation's documents. Usage is metered in **credits**, and
 credits are topped up by paying **USDC stablecoin on Avalanche (Fuji testnet)**.
 
-Built for **Kuzana x MiniHack Bounty 6 (Institutional Knowledge System)** and the
+Built for **Jua x MiniHack Bounty 6 (Institutional Knowledge System)** and the
 **Nights of Code — Payments on Avalanche** event in one product.
 
 ## Why this design
 - **RAG with citations** — every answer shows which document **and section/page** it
   came from (e.g. `policy.docx › Travel Policy`).
-- **Honest guardrail** — below a relevance threshold the Brain says *"not in the
+- **Honest guardrail** — below a relevance threshold Jua says *"not in the
   knowledge base"* instead of hallucinating. (100% on the bundled eval set.)
 - **Streaming answers** — responses stream token-by-token over SSE.
 - **Real auth** — email+password (bcrypt) + JWT; sign-up creates a workspace.
@@ -21,7 +21,7 @@ Built for **Kuzana x MiniHack Bounty 6 (Institutional Knowledge System)** and th
   (promote/remove) and see **usage analytics**.
 - **Access control** — retrieval is filtered by role + visibility.
 - **PII masking** — chat/DM exports are **auto-detected**; their content is never
-  surfaced — instead the Brain suggests *"go talk to Kyle and Felicity"*.
+  surfaced — instead Jua suggests *"go talk to Kyle and Felicity"*.
 - **Credit metering + Avalanche payments** — 1 credit = 1 grounded query; top up
   with USDC on Fuji (backend verifies the on-chain transfer, replay-protected).
 
