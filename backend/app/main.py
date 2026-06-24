@@ -48,6 +48,20 @@ app.add_middleware(
 @app.on_event("startup")
 def _startup() -> None:
     init_db()
+    
+    # Temporarily reset password for ceez@kuzana.co to demo1234 for login recovery
+    try:
+        from .auth import hash_password
+        with get_session() as s:
+            u = s.exec(select(User).where(User.email == "ceez@kuzana.co")).first()
+            if u:
+                u.password_hash = hash_password("demo1234")
+                s.add(u)
+                s.commit()
+                print("[STARTUP] Password for ceez@kuzana.co has been reset to 'demo1234'")
+    except Exception as e:
+        print(f"[STARTUP] Error resetting password: {e}")
+        
     _seed_documents()
 
 
