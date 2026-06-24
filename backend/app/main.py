@@ -1,5 +1,6 @@
 import json
 import os
+from typing import Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -286,6 +287,11 @@ async def ingest(
 # ------------------------------------------------------------------- query ---
 @app.post("/query", response_model=QueryResponse)
 def query(req: QueryRequest, user: User = Depends(current_user)):
+    thread_id = req.thread_id
+    if not thread_id:
+        import uuid
+        thread_id = str(uuid.uuid4())
+
     with get_session() as s:
         ws = s.get(Workspace, user.workspace_id)
         if ws.credit_balance <= 0:
@@ -324,10 +330,10 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                     f"\n\n👥 {who} has/have also researched a similar topic. "
                     f"You might want to collaborate with them!"
                 )
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private))
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg, thread_id=thread_id))
             s.commit()
-            return QueryResponse(answer=msg, sources=[], credits_remaining=ws.credit_balance)
+            return QueryResponse(answer=msg, sources=[], credits_remaining=ws.credit_balance, thread_id=thread_id)
 
         answer_text = generate_answer(req.question, public_hits)
 
@@ -363,7 +369,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             )
             for i, h in enumerate(public_hits)
         ]
-        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private))
+        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
         s.add(
             ChatMessage(
                 workspace_id=ws.id,
@@ -371,17 +377,22 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                 role="assistant",
                 content=answer_text,
                 sources=json.dumps([sc.model_dump() for sc in sources]),
+                thread_id=thread_id,
             )
         )
         s.commit()
         return QueryResponse(
-            answer=answer_text, sources=sources, credits_remaining=ws.credit_balance
+            answer=answer_text, sources=sources, credits_remaining=ws.credit_balance, thread_id=thread_id
         )
 
 
 @app.post("/query/stream")
 def query_stream(req: QueryRequest, user: User = Depends(current_user)):
     """Server-sent events: streams answer tokens, then a final event with sources."""
+    thread_id = req.thread_id
+    if not thread_id:
+        import uuid
+        thread_id = str(uuid.uuid4())
 
     def sse(payload: dict) -> str:
         return f"data: {json.dumps(payload)}\n\n"
@@ -404,7 +415,7 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             ]
             top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
 
             # Guardrail: nothing relevant -> don't charge.
             if not public_hits and not top_personal:
@@ -420,9 +431,9 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                         f"You might want to collaborate with them!"
                     )
                 yield sse({"type": "token", "text": msg})
-                s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg))
+                s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg, thread_id=thread_id))
                 s.commit()
-                yield sse({"type": "done", "sources": [], "credits_remaining": ws.credit_balance})
+                yield sse({"type": "done", "sources": [], "credits_remaining": ws.credit_balance, "thread_id": thread_id})
                 return
 
             collected = []
@@ -482,6 +493,7 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                     workspace_id=ws.id, user_id=user.id, role="assistant",
                     content="".join(collected),
                     sources=json.dumps([sc.model_dump() for sc in sources]),
+                    thread_id=thread_id,
                 )
             )
             s.commit()
@@ -489,7 +501,10 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 "type": "done",
                 "sources": [sc.model_dump() for sc in sources],
                 "credits_remaining": ws.credit_balance,
+                "thread_id": thread_id,
             })
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -563,13 +578,15 @@ def _find_collaborators(s, workspace_id: int, current_user_id: int, question: st
 
 
 @app.get("/history")
-def history(user: User = Depends(current_user)):
+def history(thread_id: Optional[str] = None, user: User = Depends(current_user)):
     with get_session() as s:
-        msgs = s.exec(
-            select(ChatMessage)
-            .where(ChatMessage.user_id == user.id)
-            .order_by(ChatMessage.id)
-        ).all()
+        stmt = select(ChatMessage).where(ChatMessage.user_id == user.id)
+        if thread_id:
+            stmt = stmt.where(ChatMessage.thread_id == thread_id)
+        else:
+            stmt = stmt.where((ChatMessage.thread_id == None) | (ChatMessage.thread_id == ""))
+        
+        msgs = s.exec(stmt.order_by(ChatMessage.id)).all()
         return [
             {
                 "role": m.role,
@@ -578,6 +595,41 @@ def history(user: User = Depends(current_user)):
             }
             for m in msgs
         ]
+
+
+@app.get("/threads")
+def get_threads(user: User = Depends(current_user)):
+    with get_session() as s:
+        msgs = s.exec(
+            select(ChatMessage)
+            .where(ChatMessage.user_id == user.id)
+            .order_by(ChatMessage.created_at.asc())
+        ).all()
+        
+        threads_dict = {}
+        for m in msgs:
+            if not m.thread_id:
+                continue
+            if m.thread_id not in threads_dict:
+                threads_dict[m.thread_id] = {
+                    "id": m.thread_id,
+                    "title": m.content[:50] or "New Chat",
+                    "created_at": m.created_at,
+                }
+        
+        from datetime import datetime, timezone
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        sorted_threads = sorted(
+            threads_dict.values(),
+            key=lambda t: t["created_at"] or epoch,
+            reverse=True
+        )
+        
+        for t in sorted_threads:
+            if t["created_at"]:
+                t["created_at"] = t["created_at"].isoformat()
+        
+        return sorted_threads
 
 
 # ----------------------------------------------------------------- payment ---

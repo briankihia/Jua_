@@ -76,6 +76,7 @@ class ChatMessage(SQLModel, table=True):
     content: str
     sources: str = ""  # JSON string of cited sources
     is_private: bool = Field(default=False)
+    thread_id: Optional[str] = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=_now)
 
 

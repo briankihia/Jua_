@@ -1,9 +1,11 @@
+from typing import Optional
 from pydantic import BaseModel
 
 
 class QueryRequest(BaseModel):
     question: str
     is_private: bool = False
+    thread_id: Optional[str] = None
 
 
 class Source(BaseModel):
@@ -18,6 +20,7 @@ class QueryResponse(BaseModel):
     answer: str
     sources: list[Source]
     credits_remaining: int
+    thread_id: Optional[str] = None
 
 
 class TopUpRequest(BaseModel):

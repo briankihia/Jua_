@@ -6,6 +6,7 @@ import Homepage from "./Homepage";
 type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
 type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
 type Me = { id: number; name: string; role: string; email: string };
+type Thread = { id: string; title: string; created_at: string };
 type Doc = {
   id: number;
   source: string;
@@ -278,9 +279,56 @@ function ChatApp({
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
   const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin">("chat");
 
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
+  async function fetchThreads() {
+    try {
+      const list = await api.threads();
+      setThreads(list);
+    } catch (e: any) {
+      console.error("Failed to fetch threads:", e);
+    }
+  }
+
+  function generateUUID() {
+    if (typeof window !== "undefined" && window.crypto && window.crypto.randomUUID) {
+      return window.crypto.randomUUID();
+    }
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = (Math.random() * 16) | 0;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  function startNewChat() {
+    const newId = generateUUID();
+    setMessages([]);
+    setActiveThreadId(newId);
+    setError("");
+  }
+
+  async function selectThread(id: string) {
+    try {
+      const msgs = await api.history(id);
+      setMessages(msgs);
+      setActiveThreadId(id);
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+
   useEffect(() => {
     api.demoUsers().then(setDemo).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    fetchThreads();
+    setActiveThreadId(null);
+  }, [me.id]);
+
   useEffect(() => {
     chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });
   }, [messages]);
@@ -300,7 +348,7 @@ function ChatApp({
     setMessages((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "" }]);
     setQuestion("");
     try {
-      const res = await api.queryStream(q, isPrivate);
+      const res = await api.queryStream(q, isPrivate, activeThreadId || undefined);
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Request failed (${res.status})`);
@@ -331,6 +379,9 @@ function ChatApp({
               return c;
             });
             setCredits(data.credits_remaining);
+            if (data.thread_id) {
+              setActiveThreadId(data.thread_id);
+            }
           } else if (data.type === "error") {
             throw new Error(data.message);
           }
@@ -345,6 +396,7 @@ function ChatApp({
       });
     } finally {
       setAsking(false);
+      fetchThreads();
     }
   }
 
@@ -437,72 +489,114 @@ function ChatApp({
 
       <div className="main-content">
         {activeView === "chat" && (
-          <div className="panel" style={{ minHeight: "calc(100vh - 64px)", display: "flex", flexDirection: "column" }}>
-            <h3>Ask Jua · {me.name} ({me.role})</h3>
-            <div className="chat" ref={chatRef} style={{ flex: 1 }}>
-              {messages.length === 0 && (
-                <div className="empty">
-                  <div className="hint">
-                    Ask anything about your organisation. Answers are grounded in your documents and
-                    cited — and Jua says “I don’t know” rather than guessing.
+          <div style={{ display: "flex", gap: 20, minHeight: "calc(100vh - 64px)", width: "100%", alignItems: "stretch" }}>
+            {/* Left Pane: Threads Sidebar */}
+            <div className="panel" style={{ width: 220, display: "flex", flexDirection: "column", gap: 12, flexShrink: 0, marginBottom: 0 }}>
+              <button onClick={startNewChat} style={{ width: "100%", justifyContent: "center", display: "flex", alignItems: "center", gap: 6 }}>
+                ➕ New Chat
+              </button>
+              <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, paddingRight: 4 }}>
+                {threads.length === 0 ? (
+                  <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", marginTop: 20 }}>
+                    No past chats
                   </div>
-                  <div className="examples">
-                    {EXAMPLES.map((ex) => (
-                      <button key={ex} className="example" onClick={() => ask(ex)}>
-                        {ex}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {messages.map((m, i) => (
-                <div key={i} className={`msg ${m.role}`}>
-                  {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
-                  {m.sources && m.sources.length > 0 && (
-                    <div className="sources">
-                      {m.sources.map((s) => (
-                        <span className="chip" key={s.n} title={s.snippet}>
-                          [{s.n}] <b>{s.source}</b>
-                          {s.loc ? ` › ${s.loc}` : ""}
-                        </span>
+                ) : (
+                  threads.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => selectThread(t.id)}
+                      className="example"
+                      style={{
+                        width: "100%",
+                        textAlign: "left",
+                        padding: "10px 12px",
+                        fontSize: 13,
+                        textOverflow: "ellipsis",
+                        overflow: "hidden",
+                        whiteSpace: "nowrap",
+                        display: "block",
+                        borderRadius: 8,
+                        transition: "all 0.2s ease",
+                        border: activeThreadId === t.id ? "1px solid var(--accent)" : "1px solid var(--border)",
+                        background: activeThreadId === t.id ? "rgba(232, 65, 66, 0.12)" : "var(--panel-2)",
+                        color: activeThreadId === t.id ? "#fff" : "var(--text)"
+                      }}
+                    >
+                      {t.title}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Right Pane: Conversation Area */}
+            <div className="panel" style={{ flex: 1, display: "flex", flexDirection: "column", marginBottom: 0 }}>
+              <h3>Ask Jua · {me.name} ({me.role})</h3>
+              <div className="chat" ref={chatRef} style={{ flex: 1 }}>
+                {messages.length === 0 && (
+                  <div className="empty">
+                    <div className="hint">
+                      Ask anything about your organisation. Answers are grounded in your documents and
+                      cited — and Jua says “I don’t know” rather than guessing.
+                    </div>
+                    <div className="examples">
+                      {EXAMPLES.map((ex) => (
+                        <button key={ex} className="example" onClick={() => ask(ex)}>
+                          {ex}
+                        </button>
                       ))}
                     </div>
-                  )}
+                  </div>
+                )}
+                {messages.map((m, i) => (
+                  <div key={i} className={`msg ${m.role}`}>
+                    {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
+                    {m.sources && m.sources.length > 0 && (
+                      <div className="sources">
+                        {m.sources.map((s) => (
+                          <span className="chip" key={s.n} title={s.snippet}>
+                            [{s.n}] <b>{s.source}</b>
+                            {s.loc ? ` › ${s.loc}` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              
+              <div style={{ marginTop: 20 }}>
+                <div className="composer">
+                  <textarea
+                    rows={2}
+                    placeholder="Ask a question…"
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        ask();
+                      }
+                    }}
+                  />
+                  <button onClick={() => ask()} disabled={asking}>
+                    {asking ? "…" : "Ask"}
+                  </button>
                 </div>
-              ))}
-            </div>
-            
-            <div style={{ marginTop: 20 }}>
-              <div className="composer">
-                <textarea
-                  rows={2}
-                  placeholder="Ask a question…"
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      ask();
-                    }
-                  }}
-                />
-                <button onClick={() => ask()} disabled={asking}>
-                  {asking ? "…" : "Ask"}
-                </button>
+                <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
+                  <input
+                    type="checkbox"
+                    id="private-chat-toggle"
+                    checked={isPrivate}
+                    onChange={(e) => setIsPrivate(e.target.checked)}
+                    style={{ cursor: "pointer" }}
+                  />
+                  <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
+                    Keep this query private (do not share research with peers)
+                  </label>
+                </div>
+                {error && <div className="err">{error}</div>}
               </div>
-              <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
-                <input
-                  type="checkbox"
-                  id="private-chat-toggle"
-                  checked={isPrivate}
-                  onChange={(e) => setIsPrivate(e.target.checked)}
-                  style={{ cursor: "pointer" }}
-                />
-                <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
-                  Keep this query private (do not share research with peers)
-                </label>
-              </div>
-              {error && <div className="err">{error}</div>}
             </div>
           </div>
         )}
