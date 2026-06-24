@@ -275,6 +275,8 @@ function ChatApp({
   const [isPrivate, setIsPrivate] = useState(false);
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
+  const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
+  const [activeTab, setActiveTab] = useState<"chat" | "graph">("chat");
 
   useEffect(() => {
     api.demoUsers().then(setDemo).catch(() => {});
@@ -380,69 +382,92 @@ function ChatApp({
 
       <div className="grid">
         <div className="panel">
-          <h3>Ask Jua · {me.name} ({me.role})</h3>
-          <div className="chat" ref={chatRef}>
-            {messages.length === 0 && (
-              <div className="empty">
-                <div className="hint">
-                  Ask anything about your organisation. Answers are grounded in your documents and
-                  cited — and Jua says “I don’t know” rather than guessing.
-                </div>
-                <div className="examples">
-                  {EXAMPLES.map((ex) => (
-                    <button key={ex} className="example" onClick={() => ask(ex)}>
-                      {ex}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {messages.map((m, i) => (
-              <div key={i} className={`msg ${m.role}`}>
-                {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
-                {m.sources && m.sources.length > 0 && (
-                  <div className="sources">
-                    {m.sources.map((s) => (
-                      <span className="chip" key={s.n} title={s.snippet}>
-                        [{s.n}] <b>{s.source}</b>
-                        {s.loc ? ` › ${s.loc}` : ""}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          <div className="composer">
-            <textarea
-              rows={2}
-              placeholder="Ask a question…"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  ask();
-                }
-              }}
-            />
-            <button onClick={() => ask()} disabled={asking}>
-              {asking ? "…" : "Ask"}
+          <div style={{ display: "flex", gap: 12, borderBottom: "1px solid var(--border)", marginBottom: 12, paddingBottom: 6 }}>
+            <button
+              className={activeTab === "chat" ? "btn btn-primary" : "btn btn-ghost"}
+              onClick={() => setActiveTab("chat")}
+              style={{ padding: "6px 12px", height: "auto" }}
+            >
+              Ask Jua
+            </button>
+            <button
+              className={activeTab === "graph" ? "btn btn-primary" : "btn btn-ghost"}
+              onClick={() => setActiveTab("graph")}
+              style={{ padding: "6px 12px", height: "auto" }}
+            >
+              Knowledge Graph
             </button>
           </div>
-          <div className="composer-options" style={{ marginTop: 8, marginBottom: 12, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
-            <input
-              type="checkbox"
-              id="private-chat-toggle"
-              checked={isPrivate}
-              onChange={(e) => setIsPrivate(e.target.checked)}
-              style={{ cursor: "pointer" }}
-            />
-            <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
-              Keep this query private (do not share research with peers)
-            </label>
-          </div>
-          {error && <div className="err">{error}</div>}
+
+          {activeTab === "chat" ? (
+            <>
+              <h3>Ask Jua · {me.name} ({me.role})</h3>
+              <div className="chat" ref={chatRef}>
+                {messages.length === 0 && (
+                  <div className="empty">
+                    <div className="hint">
+                      Ask anything about your organisation. Answers are grounded in your documents and
+                      cited — and Jua says “I don’t know” rather than guessing.
+                    </div>
+                    <div className="examples">
+                      {EXAMPLES.map((ex) => (
+                        <button key={ex} className="example" onClick={() => ask(ex)}>
+                          {ex}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {messages.map((m, i) => (
+                  <div key={i} className={`msg ${m.role}`}>
+                    {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
+                    {m.sources && m.sources.length > 0 && (
+                      <div className="sources">
+                        {m.sources.map((s) => (
+                          <span className="chip" key={s.n} title={s.snippet}>
+                            [{s.n}] <b>{s.source}</b>
+                            {s.loc ? ` › ${s.loc}` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="composer">
+                <textarea
+                  rows={2}
+                  placeholder="Ask a question…"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      ask();
+                    }
+                  }}
+                />
+                <button onClick={() => ask()} disabled={asking}>
+                  {asking ? "…" : "Ask"}
+                </button>
+              </div>
+              <div className="composer-options" style={{ marginTop: 8, marginBottom: 12, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
+                <input
+                  type="checkbox"
+                  id="private-chat-toggle"
+                  checked={isPrivate}
+                  onChange={(e) => setIsPrivate(e.target.checked)}
+                  style={{ cursor: "pointer" }}
+                />
+                <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
+                  Keep this query private (do not share research with peers)
+                </label>
+              </div>
+              {error && <div className="err">{error}</div>}
+            </>
+          ) : (
+            <DocumentGraph />
+          )}
         </div>
 
         <div>
@@ -454,11 +479,29 @@ function ChatApp({
               <div style={{ height: 16 }} />
             </>
           )}
-          <DocumentsPanel me={me} version={docVersion} />
+          <DocumentsPanel
+            me={me}
+            version={docVersion}
+            onEditDoc={(id) => setEditingDocId(id)}
+            onCreateDoc={() => setEditingDocId("new")}
+          />
           <div style={{ height: 16 }} />
           <TopUpPanel wallet={wallet} setWallet={setWallet} onCredited={setCredits} />
         </div>
       </div>
+
+      {editingDocId !== null && (
+        <div className="modal-overlay" onClick={() => setEditingDocId(null)}>
+          <div className="modal-content" style={{ width: "100%", maxWidth: 850 }} onClick={(e) => e.stopPropagation()}>
+            <button className="modal-close" onClick={() => setEditingDocId(null)}>×</button>
+            <DocumentEditor
+              docId={editingDocId}
+              onClose={() => setEditingDocId(null)}
+              onSaved={() => setDocVersion((v) => v + 1)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -679,7 +722,7 @@ function TopUpPanel({
 }
 
 // ====================================================== DocumentsPanel ===
-function DocumentsPanel({ me, version }: { me: Me; version: number }) {
+function DocumentsPanel({ me, version, onEditDoc, onCreateDoc }: { me: Me; version: number; onEditDoc: (id: number) => void; onCreateDoc: () => void }) {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [stats, setStats] = useState<any>(null);
   const isAdmin = me.role === "admin";
@@ -703,7 +746,12 @@ function DocumentsPanel({ me, version }: { me: Me; version: number }) {
 
   return (
     <div className="panel">
-      <h3>{isAdmin ? "Documents · governance" : "Documents"}</h3>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <h3 style={{ margin: 0 }}>{isAdmin ? "Documents · governance" : "Documents"}</h3>
+        <button className="secondary" style={{ padding: "4px 8px", fontSize: 12, height: "auto" }} onClick={onCreateDoc}>
+          + Create Note
+        </button>
+      </div>
       {docs.length === 0 && <div className="hint">No documents you can see yet. Upload one above.</div>}
       {docs.map((d) => (
         <div className="doc" key={d.id}>
@@ -713,18 +761,23 @@ function DocumentsPanel({ me, version }: { me: Me; version: number }) {
             {d.mine && <span className="tag">yours</span>}
             {isAdmin && !d.mine && <span className="tag">by {d.uploader}</span>}
           </div>
-          {isAdmin && (
-            <div className="row">
-              {d.visibility !== "workspace" && (
-                <button className="secondary" onClick={() => promote(d)}>
-                  Promote
-                </button>
-              )}
+          <div className="row">
+            {(d.mine || isAdmin) && (
+              <button className="secondary" onClick={() => onEditDoc(d.id)}>
+                Edit
+              </button>
+            )}
+            {isAdmin && d.visibility !== "workspace" && (
+              <button className="secondary" onClick={() => promote(d)}>
+                Promote
+              </button>
+            )}
+            {(d.mine || isAdmin) && (
               <button className="secondary" onClick={() => remove(d)}>
                 Delete
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       ))}
       {!isAdmin && docs.length > 0 && (
@@ -833,6 +886,297 @@ function ApprovalsPanel() {
         </div>
       ))}
       {msg && <div className={msg.startsWith("⚠️") ? "err" : "ok"} style={{ marginTop: 8 }}>{msg}</div>}
+    </div>
+  );
+}
+
+
+// ======================================================== DocumentGraph ===
+type GraphNode = { id: number; label: string; visibility: string; x: number; y: number; vx?: number; vy?: number };
+type GraphLink = { source: number; target: number };
+
+function DocumentGraph() {
+  const [nodes, setNodes] = useState<GraphNode[]>([]);
+  const [links, setLinks] = useState<GraphLink[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api.graph()
+      .then((data) => {
+        const width = 500;
+        const height = 400;
+        const initialNodes = data.nodes.map((n: any) => ({
+          ...n,
+          x: width / 2 + (Math.random() - 0.5) * 100,
+          y: height / 2 + (Math.random() - 0.5) * 100,
+        }));
+        setNodes(initialNodes);
+        setLinks(data.links);
+        setLoading(false);
+      })
+      .catch((err) => console.error(err));
+  }, []);
+
+  useEffect(() => {
+    if (nodes.length === 0) return;
+    const width = 500;
+    const height = 400;
+    const interval = setInterval(() => {
+      setNodes((prevNodes) => {
+        const nextNodes = prevNodes.map((n) => ({ ...n, vx: 0, vy: 0 }));
+
+        // Repulsion
+        for (let i = 0; i < nextNodes.length; i++) {
+          for (let j = i + 1; j < nextNodes.length; j++) {
+            const n1 = nextNodes[i];
+            const n2 = nextNodes[j];
+            const dx = n2.x - n1.x;
+            const dy = n2.y - n1.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+            if (dist < 200) {
+              const force = 300 / (dist * dist);
+              const fx = (dx / dist) * force;
+              const fy = (dy / dist) * force;
+              n1.vx -= fx;
+              n1.vy -= fy;
+              n2.vx += fx;
+              n2.vy += fy;
+            }
+          }
+        }
+
+        // Attraction
+        links.forEach((link) => {
+          const sourceNode = nextNodes.find((n) => n.id === link.source);
+          const targetNode = nextNodes.find((n) => n.id === link.target);
+          if (sourceNode && targetNode) {
+            const dx = targetNode.x - sourceNode.x;
+            const dy = targetNode.y - sourceNode.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+            const targetDist = 90;
+            const k = 0.04;
+            const force = (dist - targetDist) * k;
+            const fx = (dx / dist) * force;
+            const fy = (dy / dist) * force;
+            sourceNode.vx += fx;
+            sourceNode.vy += fy;
+            targetNode.vx -= fx;
+            targetNode.vy -= fy;
+          }
+        });
+
+        // Center attraction / gravity
+        nextNodes.forEach((n) => {
+          const dx = width / 2 - n.x;
+          const dy = height / 2 - n.y;
+          n.vx += dx * 0.005;
+          n.vy += dy * 0.005;
+        });
+
+        // Apply
+        return nextNodes.map((n) => {
+          const newX = Math.max(25, Math.min(width - 25, n.x + (n.vx || 0)));
+          const newY = Math.max(25, Math.min(height - 25, n.y + (n.vy || 0)));
+          return { ...n, x: newX, y: newY };
+        });
+      });
+    }, 30);
+
+    return () => clearInterval(interval);
+  }, [nodes.length, links]);
+
+  if (loading) return <div className="hint" style={{ padding: 20 }}>Loading knowledge graph...</div>;
+  if (nodes.length === 0) return <div className="hint" style={{ padding: 20 }}>No documents references found to map.</div>;
+
+  return (
+    <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 12, background: "var(--bg-card)", position: "relative" }}>
+      <svg width="100%" height="400" style={{ overflow: "visible" }}>
+        {links.map((l, idx) => {
+          const source = nodes.find((n) => n.id === l.source);
+          const target = nodes.find((n) => n.id === l.target);
+          if (!source || !target) return null;
+          return (
+            <line
+              key={idx}
+              x1={source.x}
+              y1={source.y}
+              x2={target.x}
+              y2={target.y}
+              stroke="var(--accent)"
+              strokeWidth="2"
+              strokeOpacity="0.4"
+            />
+          );
+        })}
+
+        {nodes.map((n) => (
+          <g key={n.id} transform={`translate(${n.x}, ${n.y})`}>
+            <circle
+              r="10"
+              fill={n.visibility === "private" ? "#F5A623" : n.visibility === "management" ? "#D0021B" : "#4A90E2"}
+              stroke="#fff"
+              strokeWidth="2.5"
+            />
+            <text
+              y="-14"
+              textAnchor="middle"
+              fill="var(--text)"
+              fontSize="11px"
+              fontWeight="600"
+              style={{ pointerEvents: "none", paintOrder: "stroke", stroke: "var(--bg)", strokeWidth: 3 }}
+            >
+              {n.label}
+            </text>
+          </g>
+        ))}
+      </svg>
+      <div style={{ display: "flex", gap: 12, justifyContent: "center", fontSize: 11, marginTop: 12 }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#4A90E2" }} /> Workspace
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#D0021B" }} /> Management
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#F5A623" }} /> Private
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ======================================================= DocumentEditor ===
+function DocumentEditor({
+  docId,
+  onClose,
+  onSaved,
+}: {
+  docId: number | "new";
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [source, setSource] = useState("");
+  const [content, setContent] = useState("");
+  const [visibility, setVisibility] = useState("private");
+  const [isPersonal, setIsPersonal] = useState(false);
+  const [participants, setParticipants] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (docId !== "new") {
+      setBusy(true);
+      api.getDocument(docId)
+        .then((doc) => {
+          setSource(doc.source);
+          setContent(doc.content);
+          setVisibility(doc.visibility);
+          setIsPersonal(doc.is_personal);
+          setParticipants(doc.participants || "");
+        })
+        .catch((e) => setErr(e.message))
+        .finally(() => setBusy(false));
+    }
+  }, [docId]);
+
+  async function save() {
+    setErr("");
+    setBusy(true);
+    try {
+      if (docId === "new") {
+        if (!source.trim()) throw new Error("Please enter a filename.");
+        await api.createDoc({ source, content, visibility, is_personal: isPersonal, participants });
+      } else {
+        await api.updateDocText(docId, { content, visibility, is_personal: isPersonal, participants });
+      }
+      onSaved();
+      onClose();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel" style={{ width: "100%", margin: 0, border: "none" }}>
+      <h3>{docId === "new" ? "Create Markdown Document" : `Edit: ${source}`}</h3>
+      {docId === "new" && (
+        <div className="field" style={{ marginBottom: 12 }}>
+          <label>Filename (e.g. travel_policy.md)</label>
+          <input
+            type="text"
+            placeholder="travel_policy.md"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+          />
+        </div>
+      )}
+      <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 12 }}>
+        <div className="field">
+          <label>Content (Markdown)</label>
+          <textarea
+            rows={12}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            style={{ fontFamily: "monospace", width: "100%", padding: 8 }}
+            placeholder="# Title\n\nWrite your note content here..."
+          />
+        </div>
+        <div className="field">
+          <label>Preview</label>
+          <div
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: 4,
+              padding: 10,
+              height: 200,
+              overflowY: "auto",
+              background: "var(--bg-card)",
+              whiteSpace: "pre-wrap",
+            }}
+          >
+            {content || <span className="hint">No content preview.</span>}
+          </div>
+        </div>
+      </div>
+
+      <div className="field" style={{ marginBottom: 12 }}>
+        <label>Who can see this?</label>
+        <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+          <option value="private">Private (just me)</option>
+          <option value="management">Management</option>
+          <option value="workspace">Whole workspace</option>
+        </select>
+      </div>
+      <div className="field" style={{ marginBottom: 12 }}>
+        <label className="row">
+          <input type="checkbox" checked={isPersonal} onChange={(e) => setIsPersonal(e.target.checked)} />
+          &nbsp; Personal conversation (mask content)
+        </label>
+      </div>
+      {isPersonal && (
+        <div className="field" style={{ marginBottom: 12 }}>
+          <label>Participants</label>
+          <input
+            type="text"
+            placeholder="Kyle, Felicity"
+            value={participants}
+            onChange={(e) => setParticipants(e.target.value)}
+          />
+        </div>
+      )}
+
+      {err && <div className="err" style={{ marginBottom: 10 }}>{err}</div>}
+
+      <div className="row" style={{ marginTop: 16 }}>
+        <button onClick={save} disabled={busy}>
+          {busy ? "Saving…" : "Save Note"}
+        </button>
+        <button className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

@@ -45,6 +45,7 @@ class Document(SQLModel, table=True):
     is_personal: bool = False  # informal conversation -> PII masking
     participants: str = ""  # comma-separated names for "go talk to X"
     n_chunks: int = 0
+    content: str = ""  # Raw document text for editing / syncing
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -76,3 +77,21 @@ class ChatMessage(SQLModel, table=True):
     sources: str = ""  # JSON string of cited sources
     is_private: bool = Field(default=False)
     created_at: datetime = Field(default_factory=_now)
+
+
+class VectorStoreState(SQLModel, table=True):
+    __tablename__ = "vector_store_state"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    key: str = Field(default="global_vector_store", unique=True, index=True)
+    vectors_blob: bytes
+    meta_json: str
+    updated_at: datetime = Field(default_factory=_now)
+
+
+class DocumentLink(SQLModel, table=True):
+    __tablename__ = "document_link"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    source_doc_id: int = Field(foreign_key="document.id", index=True)
+    target_doc_id: int = Field(foreign_key="document.id", index=True)
+

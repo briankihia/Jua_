@@ -65,6 +65,19 @@ export const api = {
   ingest: (form: FormData) =>
     fetch(`${BASE}/ingest`, { method: "POST", headers: headers(), body: form }).then(handle),
   documents: () => fetch(`${BASE}/documents`, { headers: headers() }).then(handle),
+  getDocument: (id: number) => fetch(`${BASE}/documents/${id}`, { headers: headers() }).then(handle),
+  createDoc: (body: { source: string; content: string; visibility: string; is_personal: boolean; participants: string }) =>
+    fetch(`${BASE}/documents`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }).then(handle),
+  updateDocText: (id: number, body: { content: string; visibility: string; is_personal: boolean; participants: string }) =>
+    fetch(`${BASE}/documents/${id}`, {
+      method: "PUT",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }).then(handle),
   updateDoc: (id: number, visibility: string) =>
     fetch(`${BASE}/documents/${id}`, {
       method: "PATCH",
@@ -80,4 +93,5 @@ export const api = {
       headers: headers({ "Content-Type": "application/json" }),
       body: JSON.stringify({ tx_hash }),
     }).then(handle),
+  graph: () => fetch(`${BASE}/documents/graph`, { headers: headers() }).then(handle),
 };
