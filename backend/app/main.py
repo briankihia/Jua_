@@ -973,8 +973,12 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
             
             if doc:
                 print(f"[SYNC] Found existing document in DB (ID: {doc.id}, source: {doc.source})")
-                if doc.content != f.content:
-                    print(f"[SYNC] Document content changed. Updating Document ID {doc.id}...")
+                chunks_in_store = any(m.get("doc_id") == doc.id for m in rag.get_vector_store().metadatas)
+                if doc.content != f.content or not chunks_in_store:
+                    if doc.content != f.content:
+                        print(f"[SYNC] Document content changed. Updating Document ID {doc.id}...")
+                    else:
+                        print(f"[SYNC] Document chunks missing from vector store. Re-indexing Document ID {doc.id}...")
                     doc.content = f.content
                     doc.visibility = visibility
                     doc.is_personal = is_personal
@@ -999,7 +1003,7 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     print(f"[SYNC] Document ID {doc.id} updated with {n} chunks.")
                     updated_docs.append(doc.id)
                 else:
-                    print(f"[SYNC] Document content matches exactly. Skipping update/re-indexing.")
+                    print(f"[SYNC] Document content matches exactly and exists in vector store. Skipping update/re-indexing.")
             else:
                 print(f"[SYNC] Document '{filename}' not found in DB. Creating new Document...")
                 doc = Document(
