@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     # Auth (change jwt_secret in production)
     jwt_secret: str = "dev-secret-change-me"
+    sync_token: str = "kz_sync_dev_token"
     jwt_expire_hours: int = 168
     demo_password: str = "demo1234"
 
