@@ -34,6 +34,8 @@ from .schemas import (
     DocumentCreate,
     DocumentUpdate,
     SyncRequest,
+    WorkspaceCreate,
+    WorkspaceCreditsUpdate,
 )
 
 app = FastAPI(title="Jua")
@@ -1062,4 +1064,80 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
             
         print(f"[SYNC] Sync finished. Total synced: {len(body.files)}, Updated doc IDs: {updated_docs}")
         return {"synced_count": len(body.files), "updated_doc_ids": updated_docs}
+
+
+# ------------------------------------------------------------- super admin ---
+def _require_super_admin(user: User) -> None:
+    if user.role != "super_admin":
+        raise HTTPException(403, "Access denied. System administrators only.")
+
+
+@app.get("/super-admin/workspaces")
+def super_admin_get_workspaces(user: User = Depends(current_user)):
+    _require_super_admin(user)
+    with get_session() as s:
+        workspaces = s.exec(select(Workspace)).all()
+        result = []
+        for w in workspaces:
+            user_count = len(s.exec(select(User).where(User.workspace_id == w.id)).all())
+            doc_count = len(s.exec(select(Document).where(Document.workspace_id == w.id)).all())
+            result.append({
+                "id": w.id,
+                "name": w.name,
+                "allowed_domains": w.allowed_domains,
+                "is_active": w.is_active,
+                "tier": w.tier,
+                "credit_balance": w.credit_balance,
+                "user_count": user_count,
+                "doc_count": doc_count,
+            })
+        return result
+
+
+@app.post("/super-admin/workspaces")
+def super_admin_create_workspace(body: WorkspaceCreate, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    with get_session() as s:
+        if s.exec(select(Workspace).where(Workspace.name == body.name)).first():
+            raise HTTPException(409, f"A workspace named '{body.name}' already exists.")
+        
+        ws = Workspace(
+            name=body.name,
+            allowed_domains=body.allowed_domains,
+            credit_balance=body.credit_balance,
+            tier=body.tier,
+            is_active=True
+        )
+        s.add(ws)
+        s.commit()
+        s.refresh(ws)
+        return ws
+
+
+@app.post("/super-admin/workspaces/{workspace_id}/toggle-active")
+def super_admin_toggle_workspace_active(workspace_id: int, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    with get_session() as s:
+        ws = s.get(Workspace, workspace_id)
+        if not ws:
+            raise HTTPException(404, "Workspace not found.")
+        ws.is_active = not ws.is_active
+        s.add(ws)
+        s.commit()
+        s.refresh(ws)
+        return {"id": ws.id, "is_active": ws.is_active}
+
+
+@app.post("/super-admin/workspaces/{workspace_id}/credits")
+def super_admin_update_workspace_credits(workspace_id: int, body: WorkspaceCreditsUpdate, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    with get_session() as s:
+        ws = s.get(Workspace, workspace_id)
+        if not ws:
+            raise HTTPException(404, "Workspace not found.")
+        ws.credit_balance = body.credits
+        s.add(ws)
+        s.commit()
+        s.refresh(ws)
+        return {"id": ws.id, "credit_balance": ws.credit_balance}
 

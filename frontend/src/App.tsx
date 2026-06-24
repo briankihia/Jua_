@@ -277,7 +277,7 @@ function ChatApp({
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
-  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin">("chat");
+  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "super-admin">("chat");
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
@@ -466,6 +466,15 @@ function ChatApp({
               onClick={() => { setActiveView("admin"); setIsNavOpen(false); }}
             >
               🛡️ Admin Panel
+            </button>
+          )}
+
+          {me.role === "super_admin" && (
+            <button
+              className={`nav-item ${activeView === "super-admin" ? "active" : ""}`}
+              onClick={() => { setActiveView("super-admin"); setIsNavOpen(false); }}
+            >
+              ⚙️ System Admin
             </button>
           )}
         </div>
@@ -658,6 +667,12 @@ function ChatApp({
         {activeView === "admin" && me.role === "admin" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <ApprovalsPanel />
+          </div>
+        )}
+
+        {activeView === "super-admin" && me.role === "super_admin" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <SystemAdminPanel />
           </div>
         )}
       </div>
@@ -974,6 +989,274 @@ function DocumentsPanel({ me, version, onEditDoc, onCreateDoc }: { me: Me; versi
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// ===================================================== SystemAdminPanel ===
+interface AdminWorkspace {
+  id: number;
+  name: string;
+  allowed_domains: string;
+  is_active: boolean;
+  tier: string;
+  credit_balance: number;
+  user_count: number;
+  doc_count: number;
+}
+
+function SystemAdminPanel() {
+  const [workspaces, setWorkspaces] = useState<AdminWorkspace[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  // Create workspace form state
+  const [newName, setNewName] = useState("");
+  const [newDomains, setNewDomains] = useState("");
+  const [newCredits, setNewCredits] = useState(20);
+  const [newTier, setNewTier] = useState("free");
+  const [creating, setCreating] = useState(false);
+
+  // Edit credits state (workspaceId -> credit_balance value)
+  const [editCredits, setEditCredits] = useState<Record<number, number>>({});
+  const [updatingCreditsId, setUpdatingCreditsId] = useState<number | null>(null);
+  const [togglingActiveId, setTogglingActiveId] = useState<number | null>(null);
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const list = await api.superAdmin.getWorkspaces();
+      setWorkspaces(list);
+      // Initialize editCredits map
+      const creditsMap: Record<number, number> = {};
+      list.forEach((w: AdminWorkspace) => {
+        creditsMap[w.id] = w.credit_balance;
+      });
+      setEditCredits(creditsMap);
+    } catch (e: any) {
+      setError(`Failed to load workspaces: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    setCreating(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.superAdmin.createWorkspace({
+        name: newName.trim(),
+        allowed_domains: newDomains.trim(),
+        credit_balance: newCredits,
+        tier: newTier,
+      });
+      setSuccess(`Workspace "${newName}" created successfully!`);
+      setNewName("");
+      setNewDomains("");
+      setNewCredits(20);
+      setNewTier("free");
+      await load();
+    } catch (e: any) {
+      setError(`Failed to create workspace: ${e.message}`);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleUpdateCredits(workspaceId: number) {
+    const amount = editCredits[workspaceId];
+    if (amount === undefined || amount < 0) return;
+    setUpdatingCreditsId(workspaceId);
+    setError("");
+    setSuccess("");
+    try {
+      await api.superAdmin.updateWorkspaceCredits(workspaceId, amount);
+      setSuccess("Credits updated successfully!");
+      await load();
+    } catch (e: any) {
+      setError(`Failed to update credits: ${e.message}`);
+    } finally {
+      setUpdatingCreditsId(null);
+    }
+  }
+
+  async function handleToggleActive(workspaceId: number) {
+    setTogglingActiveId(workspaceId);
+    setError("");
+    setSuccess("");
+    try {
+      await api.superAdmin.toggleWorkspaceActive(workspaceId);
+      setSuccess("Workspace status toggled successfully!");
+      await load();
+    } catch (e: any) {
+      setError(`Failed to toggle workspace status: ${e.message}`);
+    } finally {
+      setTogglingActiveId(null);
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+      {/* Create Workspace Form Card */}
+      <div className="panel">
+        <h3>Onboard New Company</h3>
+        <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 14, margin: 0 }}>
+            <div className="field">
+              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Company/Workspace Name</label>
+              <input
+                type="text"
+                placeholder="e.g. Tesla"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                required
+                style={{ width: "100%" }}
+              />
+            </div>
+            <div className="field">
+              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Allowed Domains (comma-separated)</label>
+              <input
+                type="text"
+                placeholder="e.g. tesla.com, spacex.com"
+                value={newDomains}
+                onChange={(e) => setNewDomains(e.target.value)}
+                style={{ width: "100%" }}
+              />
+            </div>
+          </div>
+          
+          <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 14, margin: 0 }}>
+            <div className="field">
+              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Initial Credits</label>
+              <input
+                type="number"
+                min="0"
+                value={newCredits}
+                onChange={(e) => setNewCredits(parseInt(e.target.value) || 0)}
+                style={{ width: "100%" }}
+              />
+            </div>
+            <div className="field">
+              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Service Tier</label>
+              <select
+                value={newTier}
+                onChange={(e) => setNewTier(e.target.value)}
+                style={{ width: "100%" }}
+              >
+                <option value="free">Free Tier</option>
+                <option value="pro">Pro Tier</option>
+                <option value="org">Organization Tier</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+            <button type="submit" disabled={creating}>
+              {creating ? "Creating..." : "Onboard Company"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Workspaces List Table Card */}
+      <div className="panel" style={{ overflowX: "auto" }}>
+        <h3>Registered Companies / Workspaces</h3>
+        {loading && <div className="hint">Loading workspaces...</div>}
+        {!loading && workspaces.length === 0 && (
+          <div className="hint">No workspaces registered.</div>
+        )}
+        {!loading && workspaces.length > 0 && (
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Allowed Domains</th>
+                <th>Tier</th>
+                <th>Status</th>
+                <th>Users</th>
+                <th>Docs</th>
+                <th>Credits</th>
+                <th style={{ textAlign: "right" }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {workspaces.map((w) => {
+                const active = w.is_active;
+                return (
+                  <tr key={w.id}>
+                    <td>{w.id}</td>
+                    <td style={{ fontWeight: 600 }}>{w.name}</td>
+                    <td style={{ color: "var(--muted)", fontSize: 13 }}>{w.allowed_domains || "(none)"}</td>
+                    <td>
+                      <span className={`badge tier-${w.tier}`}>
+                        {w.tier}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`badge ${active ? "active" : "suspended"}`}>
+                        {active ? "Active" : "Suspended"}
+                      </span>
+                    </td>
+                    <td>{w.user_count}</td>
+                    <td>{w.doc_count}</td>
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <input
+                          type="number"
+                          min="0"
+                          value={editCredits[w.id] !== undefined ? editCredits[w.id] : w.credit_balance}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value);
+                            setEditCredits({ ...editCredits, [w.id]: isNaN(val) ? 0 : val });
+                          }}
+                        />
+                        <button
+                          className="secondary"
+                          onClick={() => handleUpdateCredits(w.id)}
+                          disabled={updatingCreditsId === w.id || editCredits[w.id] === w.credit_balance}
+                          style={{ padding: "4px 8px", fontSize: 12, height: "auto" }}
+                        >
+                          {updatingCreditsId === w.id ? "…" : "Save"}
+                        </button>
+                      </div>
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      <button
+                        className={active ? "secondary" : ""}
+                        onClick={() => handleToggleActive(w.id)}
+                        disabled={togglingActiveId === w.id}
+                        style={{
+                          padding: "6px 12px",
+                          fontSize: 12,
+                          height: "auto",
+                          backgroundColor: active ? "rgba(232, 65, 66, 0.15)" : "rgba(52, 211, 153, 0.15)",
+                          color: active ? "var(--accent)" : "var(--good)",
+                          border: active ? "1px solid var(--accent)" : "1px solid var(--good)"
+                        }}
+                      >
+                        {togglingActiveId === w.id ? "…" : (active ? "Suspend" : "Activate")}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {error && <div className="err" style={{ padding: "10px 14px", borderRadius: 8 }}>{error}</div>}
+      {success && <div className="ok" style={{ padding: "10px 14px", borderRadius: 8 }}>{success}</div>}
     </div>
   );
 }

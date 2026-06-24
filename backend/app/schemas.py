@@ -78,3 +78,14 @@ class SyncFile(BaseModel):
 
 class SyncRequest(BaseModel):
     files: list[SyncFile]
+
+
+class WorkspaceCreate(BaseModel):
+    name: str
+    allowed_domains: str = ""
+    credit_balance: int = 20
+    tier: str = "free"
+
+
+class WorkspaceCreditsUpdate(BaseModel):
+    credits: int

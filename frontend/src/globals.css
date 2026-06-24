@@ -475,3 +475,66 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     gap: 8px;
   }
 }
+
+/* =================================================== Super Admin Panel === */
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 14px;
+}
+.admin-table th, .admin-table td {
+  padding: 12px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.admin-table th {
+  font-size: 12px;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+.admin-table tr:hover {
+  background: var(--panel-2);
+}
+.admin-table td input[type="number"] {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  width: 70px;
+  outline: none;
+  font-size: 13px;
+}
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.badge.active {
+  background: rgba(52, 211, 153, 0.15);
+  color: var(--good);
+}
+.badge.suspended {
+  background: rgba(232, 65, 66, 0.15);
+  color: var(--accent);
+}
+.badge.tier-free {
+  background: rgba(154, 150, 144, 0.15);
+  color: var(--muted);
+}
+.badge.tier-pro {
+  background: rgba(245, 166, 35, 0.15);
+  color: var(--accent-2);
+}
+.badge.tier-org {
+  background: rgba(232, 65, 66, 0.15);
+  color: var(--accent);
+}
+

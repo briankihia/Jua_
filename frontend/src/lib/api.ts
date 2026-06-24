@@ -98,4 +98,21 @@ export const api = {
       body: JSON.stringify({ tx_hash }),
     }).then(handle),
   graph: () => fetch(`${BASE}/documents/graph`, { headers: headers() }).then(handle),
+  superAdmin: {
+    getWorkspaces: () => fetch(`${BASE}/super-admin/workspaces`, { headers: headers() }).then(handle),
+    createWorkspace: (body: { name: string; allowed_domains: string; credit_balance: number; tier: string }) =>
+      fetch(`${BASE}/super-admin/workspaces`, {
+        method: "POST",
+        headers: headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      }).then(handle),
+    toggleWorkspaceActive: (workspaceId: number) =>
+      fetch(`${BASE}/super-admin/workspaces/${workspaceId}/toggle-active`, { method: "POST", headers: headers() }).then(handle),
+    updateWorkspaceCredits: (workspaceId: number, credits: number) =>
+      fetch(`${BASE}/super-admin/workspaces/${workspaceId}/credits`, {
+        method: "POST",
+        headers: headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ credits }),
+      }).then(handle),
+  },
 };
