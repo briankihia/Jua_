@@ -697,26 +697,33 @@ def _can_see_doc(user: User, d: Document) -> bool:
 
 @app.get("/documents")
 def list_documents(user: User = Depends(current_user)):
+    print(f"[DOCS.LIST] Request by User ID {user.id} ({user.email}), Role: {user.role}, Workspace ID {user.workspace_id}")
     with get_session() as s:
         docs = s.exec(
             select(Document).where(Document.workspace_id == user.workspace_id)
         ).all()
+        print(f"[DOCS.LIST] Found {len(docs)} total documents in DB for Workspace ID {user.workspace_id}")
+        
         names = {u.id: u.name for u in s.exec(
             select(User).where(User.workspace_id == user.workspace_id)).all()}
-        return [
-            {
-                "id": d.id,
-                "source": d.source,
-                "visibility": d.visibility,
-                "is_personal": d.is_personal,
-                "uploader_id": d.uploader_id,
-                "uploader": names.get(d.uploader_id, "?"),
-                "mine": d.uploader_id == user.id,
-                "chunks": d.n_chunks,
-            }
-            for d in docs
-            if _can_see_doc(user, d)
-        ]
+            
+        result = []
+        for d in docs:
+            visible = _can_see_doc(user, d)
+            print(f"[DOCS.LIST] Document ID {d.id}: source='{d.source}', uploader_id={d.uploader_id}, visibility='{d.visibility}', can_see={visible}")
+            if visible:
+                result.append({
+                    "id": d.id,
+                    "source": d.source,
+                    "visibility": d.visibility,
+                    "is_personal": d.is_personal,
+                    "uploader_id": d.uploader_id,
+                    "uploader": names.get(d.uploader_id, "?"),
+                    "mine": d.uploader_id == user.id,
+                    "chunks": d.n_chunks,
+                })
+        print(f"[DOCS.LIST] Returning {len(result)} visible documents to client.")
+        return result
 
 
 def _require_admin(user: User) -> None:
