@@ -34,7 +34,7 @@ def init_db() -> None:
         except Exception:
             s.rollback()
             try:
-                s.execute(text("ALTER TABLE workspace ADD COLUMN is_active BOOLEAN DEFAULT 1"))
+                s.execute(text("ALTER TABLE workspace ADD COLUMN is_active BOOLEAN DEFAULT TRUE"))
                 s.commit()
             except Exception as e:
                 print(f"Migration error is_active: {e}")
@@ -42,14 +42,26 @@ def init_db() -> None:
 
         # Check user.status
         try:
-            s.execute(text("SELECT status FROM user LIMIT 1"))
+            s.execute(text('SELECT status FROM "user" LIMIT 1'))
         except Exception:
             s.rollback()
             try:
-                s.execute(text("ALTER TABLE user ADD COLUMN status VARCHAR(50) DEFAULT 'active'"))
+                s.execute(text('ALTER TABLE "user" ADD COLUMN status VARCHAR(50) DEFAULT \'active\''))
                 s.commit()
             except Exception as e:
                 print(f"Migration error status: {e}")
+                s.rollback()
+
+        # Check document.content
+        try:
+            s.execute(text("SELECT content FROM document LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document ADD COLUMN content TEXT DEFAULT ''"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error content: {e}")
                 s.rollback()
 
     _seed_demo()

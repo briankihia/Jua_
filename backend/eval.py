@@ -8,6 +8,7 @@ import os
 import tempfile
 
 os.environ["CHROMA_DIR"] = tempfile.mkdtemp()
+os.environ["DB_URL"] = f"sqlite:///{os.path.join(tempfile.mkdtemp(), 'eval_jua.db')}"
 
 from app import rag  # noqa: E402
 
@@ -25,7 +26,25 @@ CASES = [
 
 
 def main() -> None:
+    from app.db import init_db, get_session
+    from app.models import Document
+    init_db()
+
     faq = open("../sample_docs/onboarding_faq.md", "rb").read()
+    
+    with get_session() as s:
+        doc1 = Document(
+            id=1,
+            workspace_id=1,
+            uploader_id=10,
+            source="onboarding_faq.md",
+            visibility="workspace",
+            is_personal=False,
+            content=faq.decode("utf-8", errors="ignore")
+        )
+        s.add(doc1)
+        s.commit()
+
     rag.index_document(1, 1, 10, "onboarding_faq.md", "workspace", False,
                        raw=faq, filename="onboarding_faq.md")
 
@@ -44,6 +63,39 @@ def main() -> None:
 
     print(f"\n{passed}/{len(CASES)} cases passed "
           f"({100 * passed / len(CASES):.0f}% retrieval accuracy)")
+
+    # Graph RAG link test
+    print("\n--- Running Graph RAG Link Resolution Test ---")
+    from app.main import resolve_all_workspace_links
+    
+    with get_session() as s:
+        doc2 = Document(
+            id=2,
+            workspace_id=1,
+            uploader_id=10,
+            source="keycard_instructions.md",
+            visibility="workspace",
+            is_personal=False,
+            content="To get a keycard for office access, please refer to [[onboarding_faq.md]] which contains all workplace policies."
+        )
+        s.add(doc2)
+        s.commit()
+        
+        # Index doc2
+        rag.index_document(2, 1, 10, "keycard_instructions.md", "workspace", False,
+                           text=doc2.content)
+                           
+        # Resolve workspace links
+        resolve_all_workspace_links(s, 1)
+        
+    graph_hits = rag.retrieve("office access keycard instructions", 1, 10, ["workspace"], k=2)
+    has_faq = any(h["meta"]["source"] == "onboarding_faq.md" for h in graph_hits)
+    has_keycard = any(h["meta"]["source"] == "keycard_instructions.md" for h in graph_hits)
+    
+    if has_faq and has_keycard:
+        print("[PASS] Graph RAG retrieved linked onboarding_faq.md context alongside keycard_instructions.md!")
+    else:
+        print(f"[FAIL] Graph RAG failed. Hits retrieved: {[h['meta']['source'] for h in graph_hits]}")
 
 
 if __name__ == "__main__":

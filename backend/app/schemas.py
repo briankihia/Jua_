@@ -51,3 +51,27 @@ class AuthResponse(BaseModel):
     user: dict
     workspace: dict
     credits_remaining: int
+
+
+class DocumentCreate(BaseModel):
+    source: str
+    content: str
+    visibility: str = "private"
+    is_personal: bool = False
+    participants: str = ""
+
+
+class DocumentUpdate(BaseModel):
+    content: str
+    visibility: str = "private"
+    is_personal: bool = False
+    participants: str = ""
+
+
+class SyncFile(BaseModel):
+    path: str
+    content: str
+
+
+class SyncRequest(BaseModel):
+    files: list[SyncFile]

@@ -18,7 +18,14 @@ from .config import settings
 from .vectorstore import VectorStore
 
 _model: StaticModel | None = None
-_store = VectorStore(settings.chroma_dir)
+_store: VectorStore | None = None
+
+
+def get_vector_store() -> VectorStore:
+    global _store
+    if _store is None:
+        _store = VectorStore(settings.chroma_dir)
+    return _store
 
 
 def _embedder() -> StaticModel:
@@ -30,6 +37,49 @@ def _embedder() -> StaticModel:
 
 def embed(texts: list[str]) -> np.ndarray:
     return np.asarray(_embedder().encode(texts), dtype=np.float32)
+
+
+def parse_frontmatter(text: str) -> tuple[dict, str]:
+    cleaned = text.strip()
+    if cleaned.startswith("---"):
+        parts = cleaned.split("---", 2)
+        if len(parts) >= 3:
+            fm = {}
+            for line in parts[1].splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    k = k.strip().lower()
+                    v = v.strip()
+                    if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+                        v = v[1:-1]
+                    if v.lower() == "true":
+                        v = True
+                    elif v.lower() == "false":
+                        v = False
+                    fm[k] = v
+            return fm, parts[2].strip()
+    return {}, text
+
+
+def extract_wiki_links(text: str) -> list[str]:
+    return list(set(re.findall(r"\[\[(.*?)\]\]", text)))
+
+
+def get_full_text(filename: str, raw: bytes) -> str:
+    name = filename.lower()
+    if name.endswith(".pdf"):
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(raw))
+        pages = []
+        for page in reader.pages:
+            pages.append(page.extract_text() or "")
+        return "\n\n".join(pages)
+    elif name.endswith(".docx"):
+        from docx import Document as Docx
+        doc = Docx(io.BytesIO(raw))
+        return "\n".join(p.text for p in doc.paragraphs)
+    else:
+        return raw.decode("utf-8", errors="ignore")
 
 
 # ----------------------------------------------------------------- parsing ---
@@ -174,16 +224,16 @@ def index_document(
             n += 1
     if not docs:
         return 0
-    _store.add(ids, docs, metas, embed(docs))
+    get_vector_store().add(ids, docs, metas, embed(docs))
     return n
 
 
 def delete_document(doc_id: int) -> None:
-    _store.delete_where(lambda m: m["doc_id"] == doc_id)
+    get_vector_store().delete_where(lambda m: m["doc_id"] == doc_id)
 
 
 def update_visibility(doc_id: int, visibility: str) -> None:
-    _store.update_where(
+    get_vector_store().update_where(
         lambda m: m["doc_id"] == doc_id,
         lambda m: m.__setitem__("visibility", visibility),
     )
@@ -208,7 +258,49 @@ def retrieve(
             return True
         return m["visibility"] == "private" and m["uploader_id"] == user_id
 
-    hits = _store.query(embed([question])[0], allowed, k=k)
+    hits = get_vector_store().query(embed([question])[0], allowed, k=k)
     for h in hits:
         h["similarity"] = 1.0 - h["distance"]
-    return [h for h in hits if h["similarity"] >= floor]
+    hits = [h for h in hits if h["similarity"] >= floor]
+
+    # Graph RAG enhancement
+    hit_doc_ids = list(set(h["meta"]["doc_id"] for h in hits))
+    linked_doc_ids = set()
+    if hit_doc_ids:
+        try:
+            from .db import engine
+            from .models import DocumentLink
+            from sqlmodel import Session, select, or_
+            
+            with Session(engine) as session:
+                links = session.exec(
+                    select(DocumentLink)
+                    .where(DocumentLink.workspace_id == workspace_id)
+                    .where(
+                        or_(
+                            DocumentLink.source_doc_id.in_(hit_doc_ids),
+                            DocumentLink.target_doc_id.in_(hit_doc_ids)
+                        )
+                    )
+                ).all()
+                for l in links:
+                    if l.source_doc_id not in hit_doc_ids:
+                        linked_doc_ids.add(l.source_doc_id)
+                    if l.target_doc_id not in hit_doc_ids:
+                        linked_doc_ids.add(l.target_doc_id)
+        except Exception as e:
+            print(f"Error fetching linked docs for Graph RAG: {e}")
+
+    if linked_doc_ids:
+        def allowed_linked(m: dict) -> bool:
+            return m["doc_id"] in linked_doc_ids and allowed(m)
+            
+        linked_hits = get_vector_store().query(embed([question])[0], allowed_linked, k=2)
+        for lh in linked_hits:
+            lh["similarity"] = 1.0 - lh["distance"]
+            lh["meta"]["is_linked_context"] = True
+            # Prevent adding duplicates
+            if lh["similarity"] >= floor and not any(h["text"] == lh["text"] for h in hits):
+                hits.append(lh)
+
+    return hits

@@ -26,20 +26,72 @@ class VectorStore:
         self._load()
 
     def _load(self) -> None:
-        if os.path.exists(self.meta_file) and os.path.exists(self.vec_file):
-            with open(self.meta_file) as f:
-                blob = json.load(f)
-            self.ids = blob["ids"]
-            self.documents = blob["documents"]
-            self.metadatas = blob["metadatas"]
-            self.vectors = np.load(self.vec_file)
+        try:
+            from .db import engine
+            from .models import VectorStoreState
+            from sqlmodel import Session, select
+            import io
+            
+            with Session(engine) as session:
+                state = session.exec(select(VectorStoreState).where(VectorStoreState.key == "global_vector_store")).first()
+                if state:
+                    blob = json.loads(state.meta_json)
+                    self.ids = blob["ids"]
+                    self.documents = blob["documents"]
+                    self.metadatas = blob["metadatas"]
+                    
+                    if state.vectors_blob:
+                        bio = io.BytesIO(state.vectors_blob)
+                        self.vectors = np.load(bio)
+                    else:
+                        self.vectors = np.zeros((0, 0), dtype=np.float32)
+                else:
+                    self.ids = []
+                    self.documents = []
+                    self.metadatas = []
+                    self.vectors = np.zeros((0, 0), dtype=np.float32)
+        except Exception as e:
+            print(f"Error loading VectorStore from DB (using empty fallback): {e}")
+            self.ids = []
+            self.documents = []
+            self.metadatas = []
+            self.vectors = np.zeros((0, 0), dtype=np.float32)
 
     def _save(self) -> None:
-        np.save(self.vec_file, self.vectors)
-        with open(self.meta_file, "w") as f:
-            json.dump(
-                {"ids": self.ids, "documents": self.documents, "metadatas": self.metadatas}, f
-            )
+        try:
+            from .db import engine
+            from .models import VectorStoreState
+            from sqlmodel import Session, select
+            import io
+            
+            vectors_bytes = b""
+            if self.vectors.size > 0:
+                bio = io.BytesIO()
+                np.save(bio, self.vectors)
+                vectors_bytes = bio.getvalue()
+                
+            meta_str = json.dumps({
+                "ids": self.ids,
+                "documents": self.documents,
+                "metadatas": self.metadatas
+            })
+            
+            with Session(engine) as session:
+                state = session.exec(select(VectorStoreState).where(VectorStoreState.key == "global_vector_store")).first()
+                if not state:
+                    state = VectorStoreState(
+                        key="global_vector_store",
+                        vectors_blob=vectors_bytes,
+                        meta_json=meta_str
+                    )
+                    session.add(state)
+                else:
+                    state.vectors_blob = vectors_bytes
+                    state.meta_json = meta_str
+                    session.add(state)
+                session.commit()
+        except Exception as e:
+            print(f"Error saving VectorStore to DB: {e}")
 
     def add(self, ids, documents, metadatas, embeddings: np.ndarray) -> None:
         with _LOCK:

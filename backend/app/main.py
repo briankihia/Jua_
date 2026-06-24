@@ -1,4 +1,5 @@
 import json
+import os
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,7 +18,7 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, Transaction, Usage, User, Workspace
+from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -29,6 +30,9 @@ from .schemas import (
     TopUpRequest,
     TopUpResponse,
     VisibilityUpdate,
+    DocumentCreate,
+    DocumentUpdate,
+    SyncRequest,
 )
 
 app = FastAPI(title="Jua")
@@ -178,6 +182,33 @@ def demo_users():
         }
 
 
+def resolve_all_workspace_links(session, workspace_id: int):
+    docs = session.exec(select(Document).where(Document.workspace_id == workspace_id)).all()
+    existing_links = session.exec(select(DocumentLink).where(DocumentLink.workspace_id == workspace_id)).all()
+    for l in existing_links:
+        session.delete(l)
+    session.commit()
+    
+    for doc in docs:
+        if not doc.content:
+            continue
+        targets = rag.extract_wiki_links(doc.content)
+        for target in targets:
+            tgt_doc = session.exec(
+                select(Document)
+                .where(Document.workspace_id == workspace_id)
+                .where((Document.source == target) | (Document.source == f"{target}.md") | (Document.source == f"{target}.txt"))
+            ).first()
+            if tgt_doc and tgt_doc.id != doc.id:
+                link = DocumentLink(
+                    workspace_id=workspace_id,
+                    source_doc_id=doc.id,
+                    target_doc_id=tgt_doc.id
+                )
+                session.add(link)
+    session.commit()
+
+
 # --------------------------------------------------------------- ingestion ---
 @app.post("/ingest")
 async def ingest(
@@ -190,12 +221,24 @@ async def ingest(
     if visibility not in ("private", "management", "workspace"):
         raise HTTPException(400, "Invalid visibility.")
     raw = await file.read()
+    
+    # Extract full text and check frontmatter if markdown/text
+    full_text = rag.get_full_text(file.filename, raw)
+    fm = {}
+    clean_text = full_text
+    if file.filename.lower().endswith((".md", ".markdown", ".txt")):
+        fm, clean_text = rag.parse_frontmatter(full_text)
+        if fm:
+            raw = clean_text.encode("utf-8", errors="ignore")
+            
+    visibility = fm.get("visibility", visibility)
+    is_personal = bool(fm.get("is_personal", is_personal))
+    participants = str(fm.get("participants", participants))
+    
     segments = rag.extract_segments(file.filename, raw)
     if not segments:
         raise HTTPException(400, "Could not extract any text from the file.")
 
-    # Auto-detect chat/DM exports so PII protection applies even if the uploader
-    # forgot to tick the box. Explicit user choice always wins.
     auto_personal, auto_parts = rag.detect_personal(
         file.filename, "\n".join(seg["text"] for seg in segments)
     )
@@ -212,6 +255,7 @@ async def ingest(
             visibility=visibility,
             is_personal=is_personal,
             participants=participants,
+            content=full_text,
         )
         s.add(doc)
         s.commit()
@@ -230,6 +274,9 @@ async def ingest(
         doc.n_chunks = n
         s.add(doc)
         s.commit()
+        
+        resolve_all_workspace_links(s, user.workspace_id)
+        
         return {
             "document_id": doc.id, "chunks": n, "visibility": visibility,
             "is_personal": is_personal, "participants": participants,
@@ -701,3 +748,206 @@ def reject_user(target_user_id: int, user: User = Depends(current_user)):
         s.delete(target)
         s.commit()
         return {"status": "rejected", "user_id": target_user_id}
+
+
+@app.get("/documents/graph")
+def get_document_graph(user: User = Depends(current_user)):
+    with get_session() as s:
+        docs = s.exec(
+            select(Document).where(Document.workspace_id == user.workspace_id)
+        ).all()
+        visible_docs = [d for d in docs if _can_see_doc(user, d)]
+        visible_doc_ids = {d.id for d in visible_docs}
+        
+        nodes = [
+            {"id": d.id, "label": d.source, "visibility": d.visibility}
+            for d in visible_docs
+        ]
+        
+        links = s.exec(
+            select(DocumentLink).where(DocumentLink.workspace_id == user.workspace_id)
+        ).all()
+        
+        edges = [
+            {"source": l.source_doc_id, "target": l.target_doc_id}
+            for l in links
+            if l.source_doc_id in visible_doc_ids and l.target_doc_id in visible_doc_ids
+        ]
+        
+        return {"nodes": nodes, "links": edges}
+
+
+@app.get("/documents/{doc_id}")
+def get_document(doc_id: int, user: User = Depends(current_user)):
+    with get_session() as s:
+        doc = s.get(Document, doc_id)
+        if not doc or doc.workspace_id != user.workspace_id:
+            raise HTTPException(404, "Document not found.")
+        if not _can_see_doc(user, doc):
+            raise HTTPException(403, "Access denied.")
+        return {
+            "id": doc.id,
+            "source": doc.source,
+            "content": doc.content or "",
+            "visibility": doc.visibility,
+            "is_personal": doc.is_personal,
+            "participants": doc.participants,
+            "mine": doc.uploader_id == user.id,
+        }
+
+
+@app.post("/documents")
+def create_document(body: DocumentCreate, user: User = Depends(current_user)):
+    if body.visibility not in ("private", "management", "workspace"):
+        raise HTTPException(400, "Invalid visibility.")
+        
+    with get_session() as s:
+        fm, clean_content = rag.parse_frontmatter(body.content)
+        
+        visibility = fm.get("visibility", body.visibility)
+        is_personal = bool(fm.get("is_personal", body.is_personal))
+        participants = str(fm.get("participants", body.participants))
+        
+        doc = Document(
+            workspace_id=user.workspace_id,
+            uploader_id=user.id,
+            source=body.source,
+            visibility=visibility,
+            is_personal=is_personal,
+            participants=participants,
+            content=body.content
+        )
+        s.add(doc)
+        s.commit()
+        s.refresh(doc)
+        
+        n = rag.index_document(
+            doc_id=doc.id,
+            workspace_id=user.workspace_id,
+            uploader_id=user.id,
+            source=body.source,
+            visibility=visibility,
+            is_personal=is_personal,
+            text=clean_content
+        )
+        doc.n_chunks = n
+        s.add(doc)
+        s.commit()
+        
+        resolve_all_workspace_links(s, user.workspace_id)
+        return {"id": doc.id, "chunks": n}
+
+
+@app.put("/documents/{doc_id}")
+def edit_document(doc_id: int, body: DocumentUpdate, user: User = Depends(current_user)):
+    with get_session() as s:
+        doc = s.get(Document, doc_id)
+        if not doc or doc.workspace_id != user.workspace_id:
+            raise HTTPException(404, "Document not found.")
+            
+        if doc.uploader_id != user.id and user.role != "admin":
+            raise HTTPException(403, "Access denied.")
+            
+        fm, clean_content = rag.parse_frontmatter(body.content)
+        visibility = fm.get("visibility", body.visibility)
+        is_personal = bool(fm.get("is_personal", body.is_personal))
+        participants = str(fm.get("participants", body.participants))
+        
+        doc.content = body.content
+        doc.visibility = visibility
+        doc.is_personal = is_personal
+        doc.participants = participants
+        s.add(doc)
+        s.commit()
+        
+        rag.delete_document(doc_id)
+        n = rag.index_document(
+            doc_id=doc.id,
+            workspace_id=user.workspace_id,
+            uploader_id=user.id,
+            source=doc.source,
+            visibility=visibility,
+            is_personal=is_personal,
+            text=clean_content
+        )
+        doc.n_chunks = n
+        s.add(doc)
+        s.commit()
+        
+        resolve_all_workspace_links(s, user.workspace_id)
+        return {"id": doc_id, "chunks": n}
+
+
+@app.post("/sync/vault")
+def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
+    with get_session() as s:
+        updated_docs = []
+        for f in body.files:
+            filename = os.path.basename(f.path)
+            doc = s.exec(
+                select(Document)
+                .where(Document.workspace_id == user.workspace_id)
+                .where(Document.source == filename)
+            ).first()
+            
+            fm, clean_content = rag.parse_frontmatter(f.content)
+            visibility = fm.get("visibility", "private")
+            is_personal = bool(fm.get("is_personal", False))
+            participants = str(fm.get("participants", ""))
+            
+            if doc:
+                if doc.content != f.content:
+                    doc.content = f.content
+                    doc.visibility = visibility
+                    doc.is_personal = is_personal
+                    doc.participants = participants
+                    s.add(doc)
+                    s.commit()
+                    
+                    rag.delete_document(doc.id)
+                    n = rag.index_document(
+                        doc_id=doc.id,
+                        workspace_id=user.workspace_id,
+                        uploader_id=user.id,
+                        source=filename,
+                        visibility=visibility,
+                        is_personal=is_personal,
+                        text=clean_content
+                    )
+                    doc.n_chunks = n
+                    s.add(doc)
+                    s.commit()
+                    updated_docs.append(doc.id)
+            else:
+                doc = Document(
+                    workspace_id=user.workspace_id,
+                    uploader_id=user.id,
+                    source=filename,
+                    visibility=visibility,
+                    is_personal=is_personal,
+                    participants=participants,
+                    content=f.content
+                )
+                s.add(doc)
+                s.commit()
+                s.refresh(doc)
+                
+                n = rag.index_document(
+                    doc_id=doc.id,
+                    workspace_id=user.workspace_id,
+                    uploader_id=user.id,
+                    source=filename,
+                    visibility=visibility,
+                    is_personal=is_personal,
+                    text=clean_content
+                )
+                doc.n_chunks = n
+                s.add(doc)
+                s.commit()
+                updated_docs.append(doc.id)
+                
+        if updated_docs:
+            resolve_all_workspace_links(s, user.workspace_id)
+            
+        return {"synced_count": len(body.files), "updated_doc_ids": updated_docs}
+
