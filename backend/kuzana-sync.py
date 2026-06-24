@@ -8,8 +8,9 @@ def main():
     parser = argparse.ArgumentParser(description="Sync a local Obsidian vault directory to Kuzana-Brain.")
     parser.add_argument("--vault", required=True, help="Path to your local Obsidian vault directory")
     parser.add_argument("--url", default="http://localhost:8000", help="Base URL of the Kuzana-Brain backend API")
-    parser.add_argument("--email", required=True, help="Your Kuzana account email")
-    parser.add_argument("--password", required=True, help="Your Kuzana account password")
+    parser.add_argument("--email", help="Your Kuzana account email (ignored if --token is set)")
+    parser.add_argument("--password", help="Your Kuzana account password (ignored if --token is set)")
+    parser.add_argument("--token", help="Static sync token to authenticate directly")
     
     args = parser.parse_args()
     
@@ -18,19 +19,27 @@ def main():
         print(f"Error: Vault path '{vault_path}' does not exist or is not a directory.")
         sys.exit(1)
         
-    print("Authenticating with Kuzana-Brain...")
-    login_url = f"{args.url.rstrip('/')}/auth/login"
-    try:
-        r = requests.post(login_url, json={"email": args.email, "password": args.password}, timeout=10)
-        r.raise_for_status()
-        token = r.json().get("token")
-        if not token:
-            print("Error: Could not retrieve auth token.")
+    token = args.token
+    if not token:
+        if not args.email or not args.password:
+            print("Error: Either --token or both --email and --password must be provided.")
             sys.exit(1)
-        print("Authenticated successfully!")
-    except Exception as e:
-        print(f"Error authenticating: {e}")
-        sys.exit(1)
+            
+        print("Authenticating with Kuzana-Brain...")
+        login_url = f"{args.url.rstrip('/')}/auth/login"
+        try:
+            r = requests.post(login_url, json={"email": args.email, "password": args.password}, timeout=10)
+            r.raise_for_status()
+            token = r.json().get("token")
+            if not token:
+                print("Error: Could not retrieve auth token.")
+                sys.exit(1)
+            print("Authenticated successfully!")
+        except Exception as e:
+            print(f"Error authenticating: {e}")
+            sys.exit(1)
+    else:
+        print("Using provided static sync token.")
         
     headers = {
         "Authorization": f"Bearer {token}",
