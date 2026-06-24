@@ -278,6 +278,8 @@ function ChatApp({
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
   const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin">("chat");
+  const [isNavOpen, setIsNavOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -307,6 +309,7 @@ function ChatApp({
     setMessages([]);
     setActiveThreadId(newId);
     setError("");
+    setIsHistoryOpen(false);
   }
 
   async function selectThread(id: string) {
@@ -315,6 +318,7 @@ function ChatApp({
       setMessages(msgs);
       setActiveThreadId(id);
       setError("");
+      setIsHistoryOpen(false);
     } catch (e: any) {
       setError(e.message);
     }
@@ -408,7 +412,16 @@ function ChatApp({
 
   return (
     <div className="app-layout">
-      <div className="sidebar">
+      {(isNavOpen || isHistoryOpen) && (
+        <div 
+          className="drawer-overlay" 
+          onClick={() => { 
+            setIsNavOpen(false); 
+            setIsHistoryOpen(false); 
+          }} 
+        />
+      )}
+      <div className={`sidebar ${isNavOpen ? "open" : ""}`}>
         <div className="sidebar-header">
           <div className="sidebar-brand">
             <span className="dot" /> Jua 🧠
@@ -421,28 +434,28 @@ function ChatApp({
         <div className="sidebar-nav">
           <button
             className={`nav-item ${activeView === "chat" ? "active" : ""}`}
-            onClick={() => setActiveView("chat")}
+            onClick={() => { setActiveView("chat"); setIsNavOpen(false); }}
           >
             💬 AI Assistant
           </button>
           
           <button
             className={`nav-item ${activeView === "docs" ? "active" : ""}`}
-            onClick={() => setActiveView("docs")}
+            onClick={() => { setActiveView("docs"); setIsNavOpen(false); }}
           >
             📂 Document Library
           </button>
           
           <button
             className={`nav-item ${activeView === "graph" ? "active" : ""}`}
-            onClick={() => setActiveView("graph")}
+            onClick={() => { setActiveView("graph"); setIsNavOpen(false); }}
           >
             🕸️ Knowledge Graph
           </button>
           
           <button
             className={`nav-item ${activeView === "billing" ? "active" : ""}`}
-            onClick={() => setActiveView("billing")}
+            onClick={() => { setActiveView("billing"); setIsNavOpen(false); }}
           >
             💳 Credits & Faucet
           </button>
@@ -450,7 +463,7 @@ function ChatApp({
           {me.role === "admin" && (
             <button
               className={`nav-item ${activeView === "admin" ? "active" : ""}`}
-              onClick={() => setActiveView("admin")}
+              onClick={() => { setActiveView("admin"); setIsNavOpen(false); }}
             >
               🛡️ Admin Panel
             </button>
@@ -488,10 +501,26 @@ function ChatApp({
       </div>
 
       <div className="main-content">
+        <div className="mobile-top-bar">
+          <button className="mobile-menu-toggle" onClick={() => setIsNavOpen(!isNavOpen)} title="Toggle menu">
+            ☰
+          </button>
+          <div className="mobile-brand">
+            <span className="dot" /> Jua 🧠
+          </div>
+          {activeView === "chat" ? (
+            <button className="mobile-history-toggle" onClick={() => setIsHistoryOpen(!isHistoryOpen)} title="Toggle history">
+              💬 History
+            </button>
+          ) : (
+            <div style={{ width: 40 }} />
+          )}
+        </div>
+
         {activeView === "chat" && (
-          <div style={{ display: "flex", gap: 20, minHeight: "calc(100vh - 64px)", width: "100%", alignItems: "stretch" }}>
+          <div className="chat-view-container">
             {/* Left Pane: Threads Sidebar */}
-            <div className="panel" style={{ width: 220, display: "flex", flexDirection: "column", gap: 12, flexShrink: 0, marginBottom: 0 }}>
+            <div className={`threads-sidebar-drawer ${isHistoryOpen ? "open" : ""}`}>
               <button onClick={startNewChat} style={{ width: "100%", justifyContent: "center", display: "flex", alignItems: "center", gap: 6 }}>
                 ➕ New Chat
               </button>
@@ -530,7 +559,7 @@ function ChatApp({
             </div>
 
             {/* Right Pane: Conversation Area */}
-            <div className="panel" style={{ flex: 1, display: "flex", flexDirection: "column", marginBottom: 0 }}>
+            <div className="conversation-area">
               <h3>Ask Jua · {me.name} ({me.role})</h3>
               <div className="chat" ref={chatRef} style={{ flex: 1 }}>
                 {messages.length === 0 && (
@@ -635,7 +664,7 @@ function ChatApp({
 
       {editingDocId !== null && (
         <div className="modal-overlay" onClick={() => setEditingDocId(null)}>
-          <div className="modal-content" style={{ width: "100%", maxWidth: 850 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content doc-editor-modal" onClick={(e) => e.stopPropagation()}>
             <button className="modal-close" onClick={() => setEditingDocId(null)}>×</button>
             <DocumentEditor
               docId={editingDocId}
@@ -1255,7 +1284,7 @@ function DocumentEditor({
           />
         </div>
       )}
-      <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 12 }}>
+      <div className="editor-grid">
         <div className="field">
           <label>Content (Markdown)</label>
           <textarea
