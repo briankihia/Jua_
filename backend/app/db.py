@@ -64,6 +64,18 @@ def init_db() -> None:
                 print(f"Migration error content: {e}")
                 s.rollback()
 
+        # Check chatmessage.thread_id
+        try:
+            s.execute(text("SELECT thread_id FROM chatmessage LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE chatmessage ADD COLUMN thread_id VARCHAR(255) DEFAULT NULL"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error thread_id: {e}")
+                s.rollback()
+
     _seed_demo()
 
 

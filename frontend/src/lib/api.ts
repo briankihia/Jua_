@@ -49,19 +49,23 @@ export const api = {
     fetch(`${BASE}/admin/users/${id}/reject`, { method: "POST", headers: headers() }).then(handle),
 
   me: () => fetch(`${BASE}/me`, { headers: headers() }).then(handle),
-  history: () => fetch(`${BASE}/history`, { headers: headers() }).then(handle),
-  query: (question: string, isPrivate: boolean) =>
+  history: (threadId?: string) => {
+    const url = threadId ? `${BASE}/history?thread_id=${encodeURIComponent(threadId)}` : `${BASE}/history`;
+    return fetch(url, { headers: headers() }).then(handle);
+  },
+  query: (question: string, isPrivate: boolean, threadId?: string) =>
     fetch(`${BASE}/query`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ question, is_private: isPrivate }),
+      body: JSON.stringify({ question, is_private: isPrivate, thread_id: threadId }),
     }).then(handle),
-  queryStream: (question: string, isPrivate: boolean) =>
+  queryStream: (question: string, isPrivate: boolean, threadId?: string) =>
     fetch(`${BASE}/query/stream`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ question, is_private: isPrivate }),
+      body: JSON.stringify({ question, is_private: isPrivate, thread_id: threadId }),
     }),
+  threads: () => fetch(`${BASE}/threads`, { headers: headers() }).then(handle),
   ingest: (form: FormData) =>
     fetch(`${BASE}/ingest`, { method: "POST", headers: headers(), body: form }).then(handle),
   documents: () => fetch(`${BASE}/documents`, { headers: headers() }).then(handle),
