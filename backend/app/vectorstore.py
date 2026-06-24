@@ -26,6 +26,7 @@ class VectorStore:
         self._load()
 
     def _load(self) -> None:
+        print("[VECTORSTORE] Loading vector store from DB...")
         try:
             from .db import engine
             from .models import VectorStoreState
@@ -45,19 +46,22 @@ class VectorStore:
                         self.vectors = np.load(bio)
                     else:
                         self.vectors = np.zeros((0, 0), dtype=np.float32)
+                    print(f"[VECTORSTORE] Loaded {len(self.ids)} items from DB state. Vectors shape: {self.vectors.shape}")
                 else:
                     self.ids = []
                     self.documents = []
                     self.metadatas = []
                     self.vectors = np.zeros((0, 0), dtype=np.float32)
+                    print("[VECTORSTORE] No existing vector store state found in DB. Initialized empty.")
         except Exception as e:
-            print(f"Error loading VectorStore from DB (using empty fallback): {e}")
+            print(f"[VECTORSTORE] Error loading VectorStore from DB (using empty fallback): {e}")
             self.ids = []
             self.documents = []
             self.metadatas = []
             self.vectors = np.zeros((0, 0), dtype=np.float32)
 
     def _save(self) -> None:
+        print(f"[VECTORSTORE] Saving vector store to DB... (items: {len(self.ids)}, vectors shape: {self.vectors.shape})")
         try:
             from .db import engine
             from .models import VectorStoreState
@@ -90,10 +94,12 @@ class VectorStore:
                     state.meta_json = meta_str
                     session.add(state)
                 session.commit()
+            print("[VECTORSTORE] Save successful.")
         except Exception as e:
-            print(f"Error saving VectorStore to DB: {e}")
+            print(f"[VECTORSTORE] Error saving VectorStore to DB: {e}")
 
     def add(self, ids, documents, metadatas, embeddings: np.ndarray) -> None:
+        print(f"[VECTORSTORE] Adding {len(ids)} items to vector store (current size: {len(self.ids)}, incoming embeddings shape: {embeddings.shape})...")
         with _LOCK:
             emb = _normalize(embeddings.astype(np.float32))
             if self.vectors.size == 0:
@@ -103,43 +109,58 @@ class VectorStore:
             self.ids += list(ids)
             self.documents += list(documents)
             self.metadatas += list(metadatas)
+            print(f"[VECTORSTORE] Added items to local lists. New vectors shape: {self.vectors.shape}. Triggering save...")
             self._save()
 
     def delete_where(self, predicate) -> None:
+        print("[VECTORSTORE] delete_where called.")
         with _LOCK:
             keep = [i for i, m in enumerate(self.metadatas) if not predicate(m)]
+            deleted_count = len(self.metadatas) - len(keep)
+            print(f"[VECTORSTORE] delete_where matched {deleted_count} items to delete. Keeping {len(keep)} items.")
             self._reindex(keep)
 
     def update_where(self, predicate, mutate) -> None:
+        print("[VECTORSTORE] update_where called.")
         with _LOCK:
+            updated_count = 0
             for m in self.metadatas:
                 if predicate(m):
                     mutate(m)
+                    updated_count += 1
+            print(f"[VECTORSTORE] update_where mutated {updated_count} items. Saving...")
             self._save()
 
     def _reindex(self, keep: list[int]) -> None:
+        print(f"[VECTORSTORE] Reindexing list with {len(keep)} items...")
         self.ids = [self.ids[i] for i in keep]
         self.documents = [self.documents[i] for i in keep]
         self.metadatas = [self.metadatas[i] for i in keep]
         self.vectors = self.vectors[keep] if keep else np.zeros((0, 0), dtype=np.float32)
+        print(f"[VECTORSTORE] Reindexed. New vectors shape: {self.vectors.shape}. Saving...")
         self._save()
 
     def query(self, embedding: np.ndarray, predicate, k: int = 5) -> list[dict]:
+        print(f"[VECTORSTORE] Querying vector store (k={k}, total items: {len(self.ids)})...")
         if not self.ids:
+            print("[VECTORSTORE] Query returned empty because vector store is empty.")
             return []
         q = _normalize(embedding.reshape(1, -1).astype(np.float32))[0]
         sims = self.vectors @ q
         order = np.argsort(-sims)
         hits = []
+        skipped_by_predicate = 0
         for idx in order:
             meta = self.metadatas[idx]
             if not predicate(meta):
+                skipped_by_predicate += 1
                 continue
             hits.append(
                 {"text": self.documents[idx], "meta": meta, "distance": float(1 - sims[idx])}
             )
             if len(hits) >= k:
                 break
+        print(f"[VECTORSTORE] Query finished. Found {len(hits)} hits, skipped {skipped_by_predicate} items by predicate.")
         return hits
 
 

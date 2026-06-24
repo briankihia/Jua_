@@ -184,30 +184,50 @@ def demo_users():
 
 
 def resolve_all_workspace_links(session, workspace_id: int):
-    docs = session.exec(select(Document).where(Document.workspace_id == workspace_id)).all()
-    existing_links = session.exec(select(DocumentLink).where(DocumentLink.workspace_id == workspace_id)).all()
-    for l in existing_links:
-        session.delete(l)
-    session.commit()
-    
-    for doc in docs:
-        if not doc.content:
-            continue
-        targets = rag.extract_wiki_links(doc.content)
-        for target in targets:
-            tgt_doc = session.exec(
-                select(Document)
-                .where(Document.workspace_id == workspace_id)
-                .where((Document.source == target) | (Document.source == f"{target}.md") | (Document.source == f"{target}.txt"))
-            ).first()
-            if tgt_doc and tgt_doc.id != doc.id:
-                link = DocumentLink(
-                    workspace_id=workspace_id,
-                    source_doc_id=doc.id,
-                    target_doc_id=tgt_doc.id
-                )
-                session.add(link)
-    session.commit()
+    print(f"[LINKS] Starting resolve_all_workspace_links for workspace_id={workspace_id}...")
+    try:
+        docs = session.exec(select(Document).where(Document.workspace_id == workspace_id)).all()
+        existing_links = session.exec(select(DocumentLink).where(DocumentLink.workspace_id == workspace_id)).all()
+        print(f"[LINKS] Found {len(docs)} documents and {len(existing_links)} existing links in DB for workspace_id={workspace_id}")
+        
+        for l in existing_links:
+            session.delete(l)
+        session.commit()
+        print(f"[LINKS] Deleted {len(existing_links)} existing links.")
+        
+        added_count = 0
+        for doc in docs:
+            if not doc.content:
+                continue
+            targets = rag.extract_wiki_links(doc.content)
+            for target in targets:
+                print(f"[LINKS] Processing wiki link [[{target}]] found in doc ID {doc.id} ({doc.source})...")
+                tgt_doc = session.exec(
+                    select(Document)
+                    .where(Document.workspace_id == workspace_id)
+                    .where((Document.source == target) | (Document.source == f"{target}.md") | (Document.source == f"{target}.txt"))
+                ).first()
+                if tgt_doc:
+                    if tgt_doc.id != doc.id:
+                        print(f"[LINKS] Resolved wiki link target to doc ID {tgt_doc.id} ({tgt_doc.source})")
+                        link = DocumentLink(
+                            workspace_id=workspace_id,
+                            source_doc_id=doc.id,
+                            target_doc_id=tgt_doc.id
+                        )
+                        session.add(link)
+                        added_count += 1
+                    else:
+                        print(f"[LINKS] Wiki link target matches source doc ID {doc.id}; skipping self-link.")
+                else:
+                    print(f"[LINKS] Wiki link [[{target}]] could not be resolved to any document source in workspace {workspace_id}")
+        session.commit()
+        print(f"[LINKS] resolve_all_workspace_links completed. Added {added_count} new link edges.")
+    except Exception as e:
+        print(f"[LINKS] ERROR in resolve_all_workspace_links for workspace_id={workspace_id}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
 
 # --------------------------------------------------------------- ingestion ---
@@ -932,10 +952,14 @@ def edit_document(doc_id: int, body: DocumentUpdate, user: User = Depends(curren
 
 @app.post("/sync/vault")
 def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
+    print(f"[SYNC] Received sync request from User ID {user.id} ({user.email}), Workspace ID {user.workspace_id}")
     with get_session() as s:
         updated_docs = []
+        print(f"[SYNC] Request payload contains {len(body.files)} files")
         for f in body.files:
             filename = os.path.basename(f.path)
+            print(f"[SYNC] Processing file: {f.path} (filename resolved: {filename})")
+            
             doc = s.exec(
                 select(Document)
                 .where(Document.workspace_id == user.workspace_id)
@@ -948,7 +972,9 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
             participants = str(fm.get("participants", ""))
             
             if doc:
+                print(f"[SYNC] Found existing document in DB (ID: {doc.id}, source: {doc.source})")
                 if doc.content != f.content:
+                    print(f"[SYNC] Document content changed. Updating Document ID {doc.id}...")
                     doc.content = f.content
                     doc.visibility = visibility
                     doc.is_personal = is_personal
@@ -956,6 +982,7 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     s.add(doc)
                     s.commit()
                     
+                    print(f"[SYNC] Re-indexing Document ID {doc.id} in vector store...")
                     rag.delete_document(doc.id)
                     n = rag.index_document(
                         doc_id=doc.id,
@@ -969,8 +996,12 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     doc.n_chunks = n
                     s.add(doc)
                     s.commit()
+                    print(f"[SYNC] Document ID {doc.id} updated with {n} chunks.")
                     updated_docs.append(doc.id)
+                else:
+                    print(f"[SYNC] Document content matches exactly. Skipping update/re-indexing.")
             else:
+                print(f"[SYNC] Document '{filename}' not found in DB. Creating new Document...")
                 doc = Document(
                     workspace_id=user.workspace_id,
                     uploader_id=user.id,
@@ -983,6 +1014,7 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                 s.add(doc)
                 s.commit()
                 s.refresh(doc)
+                print(f"[SYNC] Created new Document ID {doc.id} in DB. Indexing in vector store...")
                 
                 n = rag.index_document(
                     doc_id=doc.id,
@@ -996,10 +1028,13 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                 doc.n_chunks = n
                 s.add(doc)
                 s.commit()
+                print(f"[SYNC] Document ID {doc.id} indexed with {n} chunks.")
                 updated_docs.append(doc.id)
                 
         if updated_docs:
+            print(f"[SYNC] Resolving workspace links for Workspace ID {user.workspace_id}")
             resolve_all_workspace_links(s, user.workspace_id)
             
+        print(f"[SYNC] Sync finished. Total synced: {len(body.files)}, Updated doc IDs: {updated_docs}")
         return {"synced_count": len(body.files), "updated_doc_ids": updated_docs}
 
