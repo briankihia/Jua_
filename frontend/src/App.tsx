@@ -276,7 +276,7 @@ function ChatApp({
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
-  const [activeTab, setActiveTab] = useState<"chat" | "graph">("chat");
+  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin">("chat");
 
   useEffect(() => {
     api.demoUsers().then(setDemo).catch(() => {});
@@ -355,85 +355,124 @@ function ChatApp({
   ];
 
   return (
-    <div className="app">
-      <div className="topbar">
-        <div className="brand">
-          <span className="dot" /> Jua
+    <div className="app-layout">
+      <div className="sidebar">
+        <div className="sidebar-header">
+          <div className="sidebar-brand">
+            <span className="dot" /> Jua 🧠
+          </div>
         </div>
-        <div className="right">
-          <span className="hint">{workspace}</span>
-          {demo.users.some((u) => u.email === me.email) && (
-            <select value={me.email} onChange={(e) => switchTo(e.target.value)} title="Demo: switch role">
-              {demo.users.map((u) => (
-                <option key={u.email} value={u.email}>
-                  {u.name} · {u.role}
-                </option>
-              ))}
-            </select>
+        <div className="sidebar-workspace">
+          {workspace}
+        </div>
+
+        <div className="sidebar-nav">
+          <button
+            className={`nav-item ${activeView === "chat" ? "active" : ""}`}
+            onClick={() => setActiveView("chat")}
+          >
+            💬 AI Assistant
+          </button>
+          
+          <button
+            className={`nav-item ${activeView === "docs" ? "active" : ""}`}
+            onClick={() => setActiveView("docs")}
+          >
+            📂 Document Library
+          </button>
+          
+          <button
+            className={`nav-item ${activeView === "graph" ? "active" : ""}`}
+            onClick={() => setActiveView("graph")}
+          >
+            🕸️ Knowledge Graph
+          </button>
+          
+          <button
+            className={`nav-item ${activeView === "billing" ? "active" : ""}`}
+            onClick={() => setActiveView("billing")}
+          >
+            💳 Credits & Faucet
+          </button>
+          
+          {me.role === "admin" && (
+            <button
+              className={`nav-item ${activeView === "admin" ? "active" : ""}`}
+              onClick={() => setActiveView("admin")}
+            >
+              🛡️ Admin Panel
+            </button>
           )}
-          <span className="credits">
-            <b>{credits}</b> credits
-          </span>
-          <button className="secondary" onClick={onLogout}>
+        </div>
+
+        <div className="sidebar-footer">
+          {demo.users.length > 0 && demo.users.some((u) => u.email === me.email) && (
+            <div className="field" style={{ margin: 0 }}>
+              <label style={{ fontSize: 11, marginBottom: 4, display: "block", color: "var(--muted)" }}>Switch Role (Demo)</label>
+              <select
+                value={me.email}
+                onChange={(e) => switchTo(e.target.value)}
+                style={{ width: "100%", padding: "6px 8px", fontSize: 12, height: "auto" }}
+                title="Demo: switch role"
+              >
+                {demo.users.map((u) => (
+                  <option key={u.email} value={u.email}>
+                    {u.name} · {u.role}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          
+          <div className="user-badge">
+            <span className="name">{me.name}</span>
+            <span className="role">{me.role} · <b>{credits}</b> credits</span>
+          </div>
+          
+          <button className="secondary" onClick={onLogout} style={{ width: "100%", padding: "8px", fontSize: 13 }}>
             Log out
           </button>
         </div>
       </div>
 
-      <div className="grid">
-        <div className="panel">
-          <div style={{ display: "flex", gap: 12, borderBottom: "1px solid var(--border)", marginBottom: 12, paddingBottom: 6 }}>
-            <button
-              className={activeTab === "chat" ? "btn btn-primary" : "btn btn-ghost"}
-              onClick={() => setActiveTab("chat")}
-              style={{ padding: "6px 12px", height: "auto" }}
-            >
-              Ask Jua
-            </button>
-            <button
-              className={activeTab === "graph" ? "btn btn-primary" : "btn btn-ghost"}
-              onClick={() => setActiveTab("graph")}
-              style={{ padding: "6px 12px", height: "auto" }}
-            >
-              Knowledge Graph
-            </button>
-          </div>
-
-          {activeTab === "chat" ? (
-            <>
-              <h3>Ask Jua · {me.name} ({me.role})</h3>
-              <div className="chat" ref={chatRef}>
-                {messages.length === 0 && (
-                  <div className="empty">
-                    <div className="hint">
-                      Ask anything about your organisation. Answers are grounded in your documents and
-                      cited — and Jua says “I don’t know” rather than guessing.
-                    </div>
-                    <div className="examples">
-                      {EXAMPLES.map((ex) => (
-                        <button key={ex} className="example" onClick={() => ask(ex)}>
-                          {ex}
-                        </button>
+      <div className="main-content">
+        {activeView === "chat" && (
+          <div className="panel" style={{ minHeight: "calc(100vh - 64px)", display: "flex", flexDirection: "column" }}>
+            <h3>Ask Jua · {me.name} ({me.role})</h3>
+            <div className="chat" ref={chatRef} style={{ flex: 1 }}>
+              {messages.length === 0 && (
+                <div className="empty">
+                  <div className="hint">
+                    Ask anything about your organisation. Answers are grounded in your documents and
+                    cited — and Jua says “I don’t know” rather than guessing.
+                  </div>
+                  <div className="examples">
+                    {EXAMPLES.map((ex) => (
+                      <button key={ex} className="example" onClick={() => ask(ex)}>
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {messages.map((m, i) => (
+                <div key={i} className={`msg ${m.role}`}>
+                  {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
+                  {m.sources && m.sources.length > 0 && (
+                    <div className="sources">
+                      {m.sources.map((s) => (
+                        <span className="chip" key={s.n} title={s.snippet}>
+                          [{s.n}] <b>{s.source}</b>
+                          {s.loc ? ` › ${s.loc}` : ""}
+                        </span>
                       ))}
                     </div>
-                  </div>
-                )}
-                {messages.map((m, i) => (
-                  <div key={i} className={`msg ${m.role}`}>
-                    {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
-                    {m.sources && m.sources.length > 0 && (
-                      <div className="sources">
-                        {m.sources.map((s) => (
-                          <span className="chip" key={s.n} title={s.snippet}>
-                            [{s.n}] <b>{s.source}</b>
-                            {s.loc ? ` › ${s.loc}` : ""}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            
+            <div style={{ marginTop: 20 }}>
               <div className="composer">
                 <textarea
                   rows={2}
@@ -451,7 +490,7 @@ function ChatApp({
                   {asking ? "…" : "Ask"}
                 </button>
               </div>
-              <div className="composer-options" style={{ marginTop: 8, marginBottom: 12, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
+              <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
                 <input
                   type="checkbox"
                   id="private-chat-toggle"
@@ -464,30 +503,40 @@ function ChatApp({
                 </label>
               </div>
               {error && <div className="err">{error}</div>}
-            </>
-          ) : (
-            <DocumentGraph />
-          )}
-        </div>
+            </div>
+          </div>
+        )}
 
-        <div>
-          <UploadPanel onDone={() => setDocVersion((v) => v + 1)} />
-          <div style={{ height: 16 }} />
-          {me.role === "admin" && (
-            <>
-              <ApprovalsPanel />
-              <div style={{ height: 16 }} />
-            </>
-          )}
-          <DocumentsPanel
-            me={me}
-            version={docVersion}
-            onEditDoc={(id) => setEditingDocId(id)}
-            onCreateDoc={() => setEditingDocId("new")}
-          />
-          <div style={{ height: 16 }} />
-          <TopUpPanel wallet={wallet} setWallet={setWallet} onCredited={setCredits} />
-        </div>
+        {activeView === "docs" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <UploadPanel onDone={() => setDocVersion((v) => v + 1)} />
+            <DocumentsPanel
+              me={me}
+              version={docVersion}
+              onEditDoc={(id) => setEditingDocId(id)}
+              onCreateDoc={() => setEditingDocId("new")}
+            />
+          </div>
+        )}
+
+        {activeView === "graph" && (
+          <div className="panel">
+            <h3>Knowledge Graph</h3>
+            <DocumentGraph />
+          </div>
+        )}
+
+        {activeView === "billing" && (
+          <div style={{ maxWidth: 650 }}>
+            <TopUpPanel wallet={wallet} setWallet={setWallet} onCredited={setCredits} />
+          </div>
+        )}
+
+        {activeView === "admin" && me.role === "admin" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <ApprovalsPanel />
+          </div>
+        )}
       </div>
 
       {editingDocId !== null && (
