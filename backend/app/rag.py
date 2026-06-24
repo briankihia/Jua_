@@ -36,10 +36,14 @@ def _embedder() -> StaticModel:
 
 
 def embed(texts: list[str]) -> np.ndarray:
-    return np.asarray(_embedder().encode(texts), dtype=np.float32)
+    print(f"[RAG.EMBED] Embedding {len(texts)} texts...")
+    embeddings = np.asarray(_embedder().encode(texts), dtype=np.float32)
+    print(f"[RAG.EMBED] Embedding completed. Shape: {embeddings.shape}")
+    return embeddings
 
 
 def parse_frontmatter(text: str) -> tuple[dict, str]:
+    print(f"[RAG.PARSE_FM] Parsing frontmatter from text (length: {len(text)} chars)...")
     cleaned = text.strip()
     if cleaned.startswith("---"):
         parts = cleaned.split("---", 2)
@@ -57,12 +61,17 @@ def parse_frontmatter(text: str) -> tuple[dict, str]:
                     elif v.lower() == "false":
                         v = False
                     fm[k] = v
+            print(f"[RAG.PARSE_FM] Parsed frontmatter successfully: {fm}")
             return fm, parts[2].strip()
+    print("[RAG.PARSE_FM] No valid frontmatter found.")
     return {}, text
 
 
 def extract_wiki_links(text: str) -> list[str]:
-    return list(set(re.findall(r"\[\[(.*?)\]\]", text)))
+    links = list(set(re.findall(r"\[\[(.*?)\]\]", text)))
+    if links:
+        print(f"[RAG.WIKI_LINKS] Extracted links: {links}")
+    return links
 
 
 def get_full_text(filename: str, raw: bytes) -> str:
@@ -85,6 +94,7 @@ def get_full_text(filename: str, raw: bytes) -> str:
 # ----------------------------------------------------------------- parsing ---
 def extract_segments(filename: str, raw: bytes) -> list[dict]:
     """Return [{loc, text}] segments preserving document structure."""
+    print(f"[RAG.SEGMENTS] Extracting segments from file={filename} (size: {len(raw)} bytes)...")
     name = filename.lower()
     if name.endswith(".pdf"):
         from pypdf import PdfReader
@@ -95,6 +105,7 @@ def extract_segments(filename: str, raw: bytes) -> list[dict]:
             text = page.extract_text() or ""
             if text.strip():
                 segs.append({"loc": f"p.{i}", "text": text})
+        print(f"[RAG.SEGMENTS] PDF extracted {len(segs)} page segments.")
         return segs
 
     if name.endswith(".docx"):
@@ -114,11 +125,16 @@ def extract_segments(filename: str, raw: bytes) -> list[dict]:
                 buf.append(p.text)
         if buf:
             segs.append({"loc": loc, "text": "\n".join(buf).strip()})
-        return [s for s in segs if s["text"]]
+        res = [s for s in segs if s["text"]]
+        print(f"[RAG.SEGMENTS] DOCX extracted {len(res)} heading segments.")
+        return res
 
     text = raw.decode("utf-8", errors="ignore")
     if name.endswith((".md", ".markdown")):
-        return _split_markdown(text)
+        res = _split_markdown(text)
+        print(f"[RAG.SEGMENTS] Markdown split into {len(res)} heading segments.")
+        return res
+    print("[RAG.SEGMENTS] Default text file: treated as a single segment.")
     return [{"loc": "", "text": text}]
 
 
@@ -183,6 +199,7 @@ def _chunk_text(text: str, size: int = 900, overlap_sents: int = 1) -> list[str]
         cur_len += len(sent)
     if cur:
         chunks.append(" ".join(cur))
+    print(f"[RAG.CHUNK] Chunked text ({len(text)} chars) into {len(chunks)} chunks using size={size}, overlap={overlap_sents}")
     return chunks
 
 
@@ -198,45 +215,76 @@ def index_document(
     text: str | None = None,
 ) -> int:
     """Index a document. Pass raw bytes+filename (preferred) or pre-extracted text."""
-    if raw is not None:
-        segments = extract_segments(filename or source, raw)
-    else:
-        segments = [{"loc": "", "text": text or ""}]
+    print(f"[RAG.INDEX] Starting index_document for doc_id={doc_id}, source={source}, visibility={visibility}, is_personal={is_personal}, has_raw={raw is not None}, has_text={text is not None}")
+    try:
+        if raw is not None:
+            segments = extract_segments(filename or source, raw)
+        else:
+            segments = [{"loc": "", "text": text or ""}]
 
-    ids, docs, metas = [], [], []
-    n = 0
-    for seg in segments:
-        for chunk in _chunk_text(seg["text"]):
-            ids.append(f"{doc_id}:{n}")
-            docs.append(chunk)
-            metas.append(
-                {
-                    "doc_id": doc_id,
-                    "workspace_id": workspace_id,
-                    "uploader_id": uploader_id,
-                    "source": source,
-                    "loc": seg["loc"],
-                    "visibility": visibility,
-                    "is_personal": is_personal,
-                    "chunk_index": n,
-                }
-            )
-            n += 1
-    if not docs:
-        return 0
-    get_vector_store().add(ids, docs, metas, embed(docs))
-    return n
+        print(f"[RAG.INDEX] Processing {len(segments)} segments...")
+        ids, docs, metas = [], [], []
+        n = 0
+        for seg in segments:
+            seg_chunks = _chunk_text(seg["text"])
+            for chunk in seg_chunks:
+                ids.append(f"{doc_id}:{n}")
+                docs.append(chunk)
+                metas.append(
+                    {
+                        "doc_id": doc_id,
+                        "workspace_id": workspace_id,
+                        "uploader_id": uploader_id,
+                        "source": source,
+                        "loc": seg["loc"],
+                        "visibility": visibility,
+                        "is_personal": is_personal,
+                        "chunk_index": n,
+                    }
+                )
+                n += 1
+        
+        if not docs:
+            print(f"[RAG.INDEX] No chunks generated for doc_id={doc_id}. Skipping VectorStore.add.")
+            return 0
+            
+        print(f"[RAG.INDEX] Ready to embed and add {len(docs)} chunks to vector store for doc_id={doc_id}.")
+        embeddings = embed(docs)
+        get_vector_store().add(ids, docs, metas, embeddings)
+        print(f"[RAG.INDEX] Successfully indexed doc_id={doc_id} with {n} chunks.")
+        return n
+    except Exception as e:
+        print(f"[RAG.INDEX] ERROR indexing doc_id={doc_id}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
 
 def delete_document(doc_id: int) -> None:
-    get_vector_store().delete_where(lambda m: m["doc_id"] == doc_id)
+    print(f"[RAG.DELETE] Deleting document ID {doc_id} from vector store...")
+    try:
+        get_vector_store().delete_where(lambda m: m["doc_id"] == doc_id)
+        print(f"[RAG.DELETE] Document ID {doc_id} deleted successfully.")
+    except Exception as e:
+        print(f"[RAG.DELETE] ERROR deleting document ID {doc_id}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
 
 def update_visibility(doc_id: int, visibility: str) -> None:
-    get_vector_store().update_where(
-        lambda m: m["doc_id"] == doc_id,
-        lambda m: m.__setitem__("visibility", visibility),
-    )
+    print(f"[RAG.VISIBILITY] Updating visibility of doc_id={doc_id} to '{visibility}'...")
+    try:
+        get_vector_store().update_where(
+            lambda m: m["doc_id"] == doc_id,
+            lambda m: m.__setitem__("visibility", visibility),
+        )
+        print(f"[RAG.VISIBILITY] Visibility updated successfully for doc_id={doc_id}.")
+    except Exception as e:
+        print(f"[RAG.VISIBILITY] ERROR updating visibility for doc_id={doc_id}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
 
 # --------------------------------------------------------------- retrieval ---
@@ -250,6 +298,7 @@ def retrieve(
 ) -> list[dict]:
     """Top-k chunks respecting workspace + visibility/role access and a relevance floor."""
     floor = settings.min_similarity if min_similarity is None else min_similarity
+    print(f"[RAG.RETRIEVE] Query: '{question}', workspace_id={workspace_id}, user_id={user_id}, non_private={non_private_visibilities}, min_similarity_floor={floor}")
 
     def allowed(m: dict) -> bool:
         if m["workspace_id"] != workspace_id:
@@ -258,15 +307,27 @@ def retrieve(
             return True
         return m["visibility"] == "private" and m["uploader_id"] == user_id
 
-    hits = get_vector_store().query(embed([question])[0], allowed, k=k)
-    for h in hits:
-        h["similarity"] = 1.0 - h["distance"]
-    hits = [h for h in hits if h["similarity"] >= floor]
+    try:
+        q_emb = embed([question])[0]
+        hits = get_vector_store().query(q_emb, allowed, k=k)
+        print(f"[RAG.RETRIEVE] Vector store returned {len(hits)} raw hits.")
+        for h in hits:
+            h["similarity"] = 1.0 - h["distance"]
+            print(f"[RAG.RETRIEVE] Raw Hit: doc_id={h['meta'].get('doc_id')}, source={h['meta'].get('source')}, similarity={h['similarity']:.4f}")
+        
+        filtered_hits = [h for h in hits if h["similarity"] >= floor]
+        print(f"[RAG.RETRIEVE] Filtered hits (similarity >= {floor}): {len(filtered_hits)}")
+    except Exception as e:
+        print(f"[RAG.RETRIEVE] ERROR during retrieval query: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
     # Graph RAG enhancement
-    hit_doc_ids = list(set(h["meta"]["doc_id"] for h in hits))
+    hit_doc_ids = list(set(h["meta"]["doc_id"] for h in filtered_hits))
     linked_doc_ids = set()
     if hit_doc_ids:
+        print(f"[RAG.RETRIEVE] Found hit document IDs: {hit_doc_ids}. Checking Graph RAG links...")
         try:
             from .db import engine
             from .models import DocumentLink
@@ -283,24 +344,32 @@ def retrieve(
                         )
                     )
                 ).all()
+                print(f"[RAG.RETRIEVE] Found {len(links)} links in Workspace ID {workspace_id}")
                 for l in links:
                     if l.source_doc_id not in hit_doc_ids:
                         linked_doc_ids.add(l.source_doc_id)
                     if l.target_doc_id not in hit_doc_ids:
                         linked_doc_ids.add(l.target_doc_id)
+                print(f"[RAG.RETRIEVE] Linked doc IDs to retrieve context for: {list(linked_doc_ids)}")
         except Exception as e:
-            print(f"Error fetching linked docs for Graph RAG: {e}")
+            print(f"[RAG.RETRIEVE] Error fetching linked docs for Graph RAG: {e}")
 
     if linked_doc_ids:
         def allowed_linked(m: dict) -> bool:
             return m["doc_id"] in linked_doc_ids and allowed(m)
             
-        linked_hits = get_vector_store().query(embed([question])[0], allowed_linked, k=2)
-        for lh in linked_hits:
-            lh["similarity"] = 1.0 - lh["distance"]
-            lh["meta"]["is_linked_context"] = True
-            # Prevent adding duplicates
-            if lh["similarity"] >= floor and not any(h["text"] == lh["text"] for h in hits):
-                hits.append(lh)
+        try:
+            linked_hits = get_vector_store().query(q_emb, allowed_linked, k=2)
+            print(f"[RAG.RETRIEVE] Graph RAG retrieved {len(linked_hits)} linked hits.")
+            for lh in linked_hits:
+                lh["similarity"] = 1.0 - lh["distance"]
+                lh["meta"]["is_linked_context"] = True
+                print(f"[RAG.RETRIEVE] Linked Hit: doc_id={lh['meta'].get('doc_id')}, source={lh['meta'].get('source')}, similarity={lh['similarity']:.4f}")
+                # Prevent adding duplicates
+                if lh["similarity"] >= floor and not any(h["text"] == lh["text"] for h in filtered_hits):
+                    print(f"[RAG.RETRIEVE] Adding linked chunk from {lh['meta'].get('source')} to hits.")
+                    filtered_hits.append(lh)
+        except Exception as e:
+            print(f"[RAG.RETRIEVE] Error querying linked docs: {e}")
 
-    return hits
+    return filtered_hits
