@@ -52,6 +52,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from .mcp_router import router as mcp_router
+app.include_router(mcp_router, prefix="/mcp", tags=["mcp"])
+
 
 @app.on_event("startup")
 def _startup() -> None:
@@ -1465,8 +1468,10 @@ def get_own_workspace_analytics(user: User = Depends(current_user)):
 # ------------------------------------------------------------- agent endpoints ---
 @app.post("/agent/api-keys", response_model=AgentApiKeyResponse)
 def create_api_key(body: AgentApiKeyCreate, user: User = Depends(current_user)):
+    scopes_list = [sc.strip() for sc in body.scopes.split(",") if sc.strip()]
     if user.role not in ("admin", "management"):
-        raise HTTPException(403, "Only workspace administrators or management can create agent API keys.")
+        if "admin" in scopes_list:
+            raise HTTPException(403, "Regular members cannot create agent API keys with 'admin' scope.")
     
     import secrets
     import hashlib
@@ -1497,14 +1502,16 @@ def create_api_key(body: AgentApiKeyCreate, user: User = Depends(current_user)):
 
 @app.get("/agent/api-keys", response_model=list[AgentApiKeyResponse])
 def list_api_keys(user: User = Depends(current_user)):
-    if user.role not in ("admin", "management"):
-        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
     with get_session() as s:
-        keys = s.exec(
+        query = (
             select(AgentApiKey)
             .where(AgentApiKey.workspace_id == user.workspace_id)
             .where(AgentApiKey.is_active == True)
-        ).all()
+        )
+        if user.role not in ("admin", "management"):
+            query = query.where(AgentApiKey.user_id == user.id)
+        
+        keys = s.exec(query).all()
         return [
             AgentApiKeyResponse(
                 id=k.id,
@@ -1518,12 +1525,12 @@ def list_api_keys(user: User = Depends(current_user)):
 
 @app.delete("/agent/api-keys/{key_id}")
 def delete_api_key(key_id: int, user: User = Depends(current_user)):
-    if user.role not in ("admin", "management"):
-        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
     with get_session() as s:
         key = s.get(AgentApiKey, key_id)
         if not key or key.workspace_id != user.workspace_id:
             raise HTTPException(404, "API Key not found.")
+        if user.role not in ("admin", "management") and key.user_id != user.id:
+            raise HTTPException(403, "Access denied. You can only revoke your own API keys.")
         key.is_active = False
         s.add(key)
         s.commit()

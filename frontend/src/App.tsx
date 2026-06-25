@@ -18,6 +18,14 @@ type Doc = {
   chunks: number;
 };
 
+type AgentApiKeyResponse = {
+  id: number;
+  name: string;
+  scopes: string;
+  created_at: string;
+  raw_key?: string;
+};
+
 export default function Page() {
   const [ready, setReady] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
@@ -277,7 +285,7 @@ function ChatApp({
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
-  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "super-admin">("chat");
+  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "super-admin" | "developer">("chat");
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -478,6 +486,13 @@ function ChatApp({
               ⚙️ System Admin
             </button>
           )}
+
+          <button
+            className={`nav-item ${activeView === "developer" ? "active" : ""}`}
+            onClick={() => { setActiveView("developer"); setIsNavOpen(false); }}
+          >
+            🔑 Agent API Keys
+          </button>
         </div>
 
         <div className="sidebar-footer">
@@ -691,6 +706,12 @@ function ChatApp({
         {activeView === "super-admin" && me.role === "super_admin" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <SystemAdminPanel />
+          </div>
+        )}
+
+        {activeView === "developer" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <AgentApiKeysPanel me={me} />
           </div>
         )}
       </div>
@@ -2329,6 +2350,383 @@ function DocumentEditor({
           Cancel
         </button>
       </div>
+    </div>
+  );
+}
+
+// ====================================================== AgentApiKeysPanel ===
+function AgentApiKeysPanel({ me }: { me: Me }) {
+  const [keys, setKeys] = useState<AgentApiKeyResponse[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newKeyName, setNewKeyName] = useState("");
+  const [scopes, setScopes] = useState({
+    read: true,
+    write: false,
+    admin: false,
+  });
+
+  const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+  const sseUrl = `${backendBase}/mcp/sse`;
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const list = await api.getApiKeys();
+      setKeys(list);
+    } catch (e: any) {
+      setError(`Failed to load Agent API keys: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newKeyName.trim()) {
+      setError("Please provide a name for the API key.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const selectedScopes = Object.entries(scopes)
+        .filter(([_, enabled]) => enabled)
+        .map(([name]) => name)
+        .join(",");
+
+      if (!selectedScopes) {
+        throw new Error("At least one scope must be selected.");
+      }
+
+      const res = await api.createApiKey(newKeyName.trim(), selectedScopes);
+      setCreatedRawKey(res.raw_key);
+      setNewKeyName("");
+      setScopes({ read: true, write: false, admin: false });
+      setShowCreateModal(false);
+      setSuccess(`Agent API key "${res.name}" generated successfully!`);
+      await load();
+    } catch (e: any) {
+      setError(`Failed to generate API key: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevoke(id: number, name: string) {
+    if (!confirm(`Are you sure you want to revoke the key "${name}"? Agents using this key will be disconnected immediately.`)) {
+      return;
+    }
+    setError("");
+    setSuccess("");
+    try {
+      await api.deleteApiKey(id);
+      setSuccess(`API Key "${name}" revoked successfully.`);
+      await load();
+    } catch (e: any) {
+      setError(`Failed to revoke API key: ${e.message}`);
+    }
+  }
+
+  const isMember = me.role === "member";
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {error && <div className="err" style={{ padding: 12 }}>{error}</div>}
+      {success && <div className="ok" style={{ padding: 12, color: "var(--good)" }}>{success}</div>}
+
+      <div className="panel">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 280 }}>
+            <h2 style={{ margin: "0 0 8px 0", fontSize: 20, fontWeight: 700 }}>Agent API Keys</h2>
+            <div className="hint" style={{ fontSize: 13, lineHeight: 1.5 }}>
+              Generate and manage API keys to connect external AI tools (like Claude, Cursor, or your own scripts) to Kuzana-Brain using the Model Context Protocol (MCP).
+            </div>
+          </div>
+          <button onClick={() => setShowCreateModal(true)} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            🔑 Create API Key
+          </button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <h3>Active Agent API Keys</h3>
+        {loading && keys.length === 0 ? (
+          <div className="hint" style={{ padding: "10px 0" }}>Retrieving API keys...</div>
+        ) : keys.length === 0 ? (
+          <div className="hint" style={{ padding: "20px 0", textAlign: "center" }}>
+            No active API keys found. Click "Create API Key" to get started.
+          </div>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Scopes</th>
+                  <th>Created At</th>
+                  <th style={{ textAlign: "right" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {keys.map((k) => (
+                  <tr key={k.id}>
+                    <td style={{ fontWeight: 600, fontSize: 14 }}>{k.name}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        {k.scopes.split(",").map((s) => (
+                          <span 
+                            key={s} 
+                            className={`badge ${s === "admin" ? "tier-org" : s === "write" ? "tier-pro" : "tier-free"}`}
+                            style={{ 
+                              textTransform: "uppercase", 
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: "2px 6px"
+                            }}
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td style={{ fontSize: 13, color: "var(--muted)" }}>
+                      {new Date(k.created_at).toLocaleString()}
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      <button
+                        className="secondary"
+                        onClick={() => handleRevoke(k.id, k.name)}
+                        style={{
+                          padding: "6px 12px",
+                          fontSize: 12,
+                          height: "auto",
+                          color: "#FF4D4F"
+                        }}
+                      >
+                        Revoke 🚫
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Instructions Panel */}
+      <div className="panel">
+        <h3 style={{ marginBottom: 12 }}>Model Context Protocol (MCP) Setup Guide</h3>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14, fontSize: 14, lineHeight: 1.6 }}>
+          <p style={{ margin: 0 }}>
+            Kuzana-Brain supports the Model Context Protocol (MCP) natively over Server-Sent Events (SSE). 
+            This allows agents to search documents, index notes, and query your workspace brain.
+          </p>
+
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid var(--border)", borderRadius: 10, padding: 12 }}>
+            <span style={{ fontWeight: 600, color: "var(--accent-2)", display: "block", marginBottom: 6 }}>
+              Your SSE Endpoint URL:
+            </span>
+            <code style={{ background: "rgba(0,0,0,0.3)", padding: "4px 8px", borderRadius: 6, display: "block", overflowX: "auto" }}>
+              {sseUrl}?token=YOUR_API_KEY
+            </code>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontWeight: 600 }}>Claude Desktop Configuration:</span>
+            <span className="hint" style={{ fontSize: 12 }}>
+              Add the following JSON configuration to your <code>claude_desktop_config.json</code> file (usually located at <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> on macOS or <code>%APPDATA%/Claude/claude_desktop_config.json</code> on Windows):
+            </span>
+            <pre style={{ 
+              background: "rgba(0,0,0,0.4)", 
+              border: "1px solid var(--border)", 
+              borderRadius: 10, 
+              padding: 14, 
+              margin: 0,
+              fontSize: 12,
+              overflowX: "auto",
+              color: "var(--text)"
+            }}>
+{JSON.stringify({
+  mcpServers: {
+    "kuzana-brain": {
+      url: `${sseUrl}?token=YOUR_API_KEY`
+    }
+  }
+}, null, 2)}
+            </pre>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontWeight: 600 }}>Cursor Editor Setup:</span>
+            <span className="hint" style={{ fontSize: 12 }}>
+              1. Go to <b>Cursor Settings</b> &gt; <b>Features</b> &gt; <b>MCP</b>.<br/>
+              2. Click <b>+ Add New MCP Server</b>.<br/>
+              3. Set Name to <code>Kuzana-Brain</code>, Type to <code>SSE</code>, and paste your URL: <code>{sseUrl}?token=YOUR_API_KEY</code>.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 1. Create Key Modal */}
+      {showCreateModal && (
+        <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 450 }}>
+            <button className="modal-close" onClick={() => setShowCreateModal(false)}>×</button>
+            <h3 style={{ marginTop: 0, marginBottom: 12 }}>Create Agent API Key</h3>
+            
+            <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div className="field">
+                <label>Key Name</label>
+                <input 
+                  type="text" 
+                  placeholder="e.g. Claude Desktop Key, Cursor Agent"
+                  value={newKeyName} 
+                  onChange={(e) => setNewKeyName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="field">
+                <label style={{ marginBottom: 8, display: "block" }}>Select Key Scopes</label>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <label className="row" style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                    <input 
+                      type="checkbox" 
+                      checked={scopes.read} 
+                      onChange={(e) => setScopes({ ...scopes, read: e.target.checked })}
+                    />
+                    <div>
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>Read Documents (<code>read</code>)</span>
+                      <span className="hint" style={{ display: "block", fontSize: 11 }}>Allows looking up and querying workspace files.</span>
+                    </div>
+                  </label>
+
+                  <label className="row" style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                    <input 
+                      type="checkbox" 
+                      checked={scopes.write} 
+                      onChange={(e) => setScopes({ ...scopes, write: e.target.checked })}
+                    />
+                    <div>
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>Write Documents (<code>write</code>)</span>
+                      <span className="hint" style={{ display: "block", fontSize: 11 }}>Allows indexing, editing, and deleting notes or files.</span>
+                    </div>
+                  </label>
+
+                  <label 
+                    className="row" 
+                    style={{ 
+                      display: "flex", 
+                      alignItems: "center", 
+                      gap: 8, 
+                      cursor: isMember ? "not-allowed" : "pointer",
+                      opacity: isMember ? 0.5 : 1 
+                    }}
+                  >
+                    <input 
+                      type="checkbox" 
+                      checked={scopes.admin} 
+                      disabled={isMember}
+                      onChange={(e) => setScopes({ ...scopes, admin: e.target.checked })}
+                    />
+                    <div>
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>
+                        System Admin (<code>admin</code>) {isMember && <span style={{ color: "var(--accent)" }}>(Admins only)</span>}
+                      </span>
+                      <span className="hint" style={{ display: "block", fontSize: 11 }}>Allows administrative tools access.</span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div className="row" style={{ marginTop: 8, justifyContent: "flex-end", gap: 8 }}>
+                <button type="button" className="secondary" onClick={() => setShowCreateModal(false)}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={busy}>
+                  {busy ? "Generating…" : "Generate Key"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Show Raw Key Modal */}
+      {createdRawKey && (
+        <div className="modal-overlay" onClick={() => setCreatedRawKey(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
+            <button className="modal-close" onClick={() => setCreatedRawKey(null)}>×</button>
+            <h3 style={{ marginTop: 0, marginBottom: 12, color: "var(--good)" }}>API Key Generated Successfully!</h3>
+            
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div 
+                style={{ 
+                  background: "rgba(232, 65, 66, 0.1)", 
+                  border: "1px solid var(--accent)", 
+                  borderRadius: 10, 
+                  padding: 12,
+                  fontSize: 13,
+                  color: "var(--text)"
+                }}
+              >
+                <span style={{ fontWeight: 700, color: "var(--accent)", display: "block", marginBottom: 4 }}>
+                  ⚠️ IMPORTANT SECURITY WARNING:
+                </span>
+                Copy this API key now. For your security, we hash this key and **cannot show it to you again**. If you lose it, you will have to revoke it and generate a new one.
+              </div>
+
+              <div className="field">
+                <label>Secret Token</label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input 
+                    type="text" 
+                    readOnly 
+                    value={createdRawKey} 
+                    style={{ 
+                      flex: 1, 
+                      background: "rgba(0, 0, 0, 0.3)", 
+                      fontFamily: "monospace", 
+                      fontSize: 13,
+                      border: "1px solid var(--border)"
+                    }}
+                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                  />
+                  <button 
+                    onClick={() => {
+                      navigator.clipboard.writeText(createdRawKey);
+                      setSuccess("Key copied to clipboard!");
+                    }}
+                    style={{ whiteSpace: "nowrap" }}
+                  >
+                    Copy Key
+                  </button>
+                </div>
+              </div>
+
+              <div className="row" style={{ justifyContent: "flex-end" }}>
+                <button onClick={() => setCreatedRawKey(null)}>
+                  I have copied it
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
