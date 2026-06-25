@@ -133,4 +133,13 @@ export const api = {
         body: JSON.stringify(body),
       }).then(handle),
   },
+  getApiKeys: () => fetch(`${BASE}/agent/api-keys`, { headers: headers() }).then(handle),
+  createApiKey: (name: string, scopes: string) =>
+    fetch(`${BASE}/agent/api-keys`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ name, scopes }),
+    }).then(handle),
+  deleteApiKey: (id: number) =>
+    fetch(`${BASE}/agent/api-keys/${id}`, { method: "DELETE", headers: headers() }).then(handle),
 };
