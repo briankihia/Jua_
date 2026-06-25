@@ -8,7 +8,7 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
   const [usdcAmount, setUsdcAmount] = useState(0);
   const [txStatus, setTxStatus] = useState("");
   const [txSuccess, setTxSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"drive" | "github" | "onedrive">("drive");
+  const [activeTab, setActiveTab] = useState<"drive" | "github" | "onedrive" | "agents">("drive");
   const [copiedText, setCopiedText] = useState("");
 
   const driveCode = `/**
@@ -224,6 +224,15 @@ async function handleOneDriveWebhook(notification) {
   });
 }`;
 
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || (typeof window !== "undefined" ? window.location.origin : "https://kuzana.onrender.com");
+  const agentsCode = `{
+  "mcpServers": {
+    "kuzana-brain": {
+      "url": "${backendBase}/mcp/sse?token=YOUR_API_KEY"
+    }
+  }
+}`;
+
   const handleCopy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
     setCopiedText(label);
@@ -402,12 +411,12 @@ async function handleOneDriveWebhook(notification) {
             </div>
             <div className="feature reveal">
               <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <circle cx="9" cy="7" r="4"/>
-                <path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/>
-                <circle cx="18" cy="7" r="3"/>
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                <path d="M2 12h20"/>
               </svg>
-              <h3>Peer collaboration</h3>
-              <p>When a coworker has searched something similar, Jua quietly suggests you compare notes.</p>
+              <h3>Agentic & MCP-ready</h3>
+              <p>Connect your workspace directly to Claude Desktop, Cursor, or custom AI agents over a native SSE Model Context Protocol link.</p>
             </div>
           </div>
         </div>
@@ -593,6 +602,12 @@ async function handleOneDriveWebhook(notification) {
               >
                 Microsoft OneDrive
               </button>
+              <button 
+                className={`tab-link ${activeTab === "agents" ? "active" : ""}`}
+                onClick={() => setActiveTab("agents")}
+              >
+                🤖 AI Agents & MCP
+              </button>
             </div>
             
             <div className="tab-content">
@@ -697,6 +712,39 @@ async function handleOneDriveWebhook(notification) {
                       </button>
                     </div>
                     <pre className="code-box"><code>{onedriveCode}</code></pre>
+                  </div>
+                </div>
+              )}
+              {activeTab === "agents" && (
+                <div className="tab-pane">
+                  <div className="pane-info">
+                    <h3>Model Context Protocol (MCP) Integration</h3>
+                    <p>
+                      Give external AI agents (like Claude Desktop, Cursor, or custom script bots) direct access to your workspace. Agents can fetch citations, write documents, and run semantic queries.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Zero Local Setup:</strong> Kuzana-Brain runs a native Server-Sent Events (SSE) transport for MCP. Agents connect directly over the internet using a secure, scoped credentials token.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Granular Scoping:</strong> Generate scoped API keys. A <code>read</code>-only token prevents agents from making edits, while keys created by regular members automatically inherit the user's role-based access limits.
+                    </p>
+                    
+                    <div className="setup-steps" style={{ marginTop: "20px" }}>
+                      <div className="s-step"><span className="dot"></span> Go to your user dashboard and navigate to <b>Agent API Keys</b>.</div>
+                      <div className="s-step"><span className="dot"></span> Click <b>Create API Key</b>, select your scopes, and copy the secret token.</div>
+                      <div className="s-step"><span className="dot"></span> Paste the Claude Desktop configuration on the right in your config file.</div>
+                      <div className="s-step"><span className="dot"></span> Restart Claude Desktop. It will instantly gain access to the <code>query_brain</code> and <code>sync_document</code> tools!</div>
+                    </div>
+                  </div>
+                  
+                  <div className="code-box-container">
+                    <div className="code-box-header">
+                      <span>Claude Desktop Config (JSON)</span>
+                      <button className="copy-btn" onClick={() => handleCopy(agentsCode, "agents")}>
+                        {copiedText === "agents" ? "✓ Copied" : "Copy Code"}
+                      </button>
+                    </div>
+                    <pre className="code-box"><code>{agentsCode}</code></pre>
                   </div>
                 </div>
               )}
