@@ -17,11 +17,11 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
  * Instructions:
  * 1. Open Google Sheets / Drive and create a new Google Apps Script.
  * 2. Paste this code into the editor.
- * 3. Replace the JUA_URL, USER_EMAIL, USER_PASSWORD, and DRIVE_FOLDER_ID values below.
+ * 3. Replace the USER_EMAIL, USER_PASSWORD, and DRIVE_FOLDER_ID values below.
  * 4. Run \`syncVaultToJua\` manually to test.
  * 5. Add a Trigger (clock icon in left sidebar) to run \`syncVaultToJua\` hourly.
  */
-const JUA_URL = "https://api.jua.com"; // Replace with your backend URL
+const JUA_URL = "https://kuzana.onrender.com"; // Kuzana backend URL
 const DRIVE_FOLDER_ID = "YOUR_DRIVE_FOLDER_ID"; // Replace with your folder ID
 
 // Credentials of your Workspace admin user
@@ -182,7 +182,7 @@ jobs:
             FILES_JSON=\$(echo "\$FILES_JSON" | jq --arg path "\$file" --arg content "\$CONTENT" '. + [{path: \$path, content: \$content}]')
           done
           
-          curl -X POST "https://api.jua.com/sync/vault" \\
+          curl -X POST "https://kuzana.onrender.com/sync/vault" \\
             -H "Content-Type: application/json" \\
             -H "Authorization: Bearer \\\${{ secrets.JUA_API_TOKEN }}" \\
             -d "{\\"files\\": \$FILES_JSON}"`;
@@ -213,8 +213,8 @@ async function handleOneDriveWebhook(notification) {
   // Download content
   const contentRes = await axios.get(fileData.data['@microsoft.graph.downloadUrl']);
   
-  // Sync to Jua API
-  await axios.post('https://api.jua.com/sync/vault', {
+  // Sync to Kuzana API
+  await axios.post('https://kuzana.onrender.com/sync/vault', {
     files: [{
       path: fileData.data.name,
       content: contentRes.data

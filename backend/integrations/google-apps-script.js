@@ -4,12 +4,12 @@
  * Instructions:
  * 1. Open Google Sheets / Drive and create a new Google Apps Script.
  * 2. Paste this code into the editor.
- * 3. Replace the KUZANA_URL, SYNC_TOKEN, and DRIVE_FOLDER_ID values below.
+ * 3. Replace the SYNC_TOKEN and DRIVE_FOLDER_ID values below.
  * 4. Run `syncVaultToKuzana` manually to test.
  * 5. Add a Trigger (clock icon in left sidebar) to run `syncVaultToKuzana` hourly.
  */
 
-const KUZANA_URL = "https://your-kuzana-url-onrender.com"; // Replace with your backend URL
+const KUZANA_URL = "https://kuzana.onrender.com"; // Kuzana backend URL
 const SYNC_TOKEN = "kz_sync_dev_token"; // Replace with your static sync token
 const DRIVE_FOLDER_ID = "YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE"; // Replace with your folder ID
 
