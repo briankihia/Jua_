@@ -1141,3 +1141,152 @@ def super_admin_update_workspace_credits(workspace_id: int, body: WorkspaceCredi
         s.refresh(ws)
         return {"id": ws.id, "credit_balance": ws.credit_balance}
 
+
+@app.get("/super-admin/workspaces/{workspace_id}/analytics")
+def super_admin_get_workspace_analytics(workspace_id: int, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    from datetime import datetime, timedelta, timezone
+    with get_session() as s:
+        ws = s.get(Workspace, workspace_id)
+        if not ws:
+            raise HTTPException(404, "Workspace not found.")
+        
+        # 1. Core KPIs
+        total_queries = len(s.exec(select(Usage).where(Usage.workspace_id == workspace_id)).all())
+        total_users_count = len(s.exec(select(User).where(User.workspace_id == workspace_id)).all())
+        active_user_ids = set(s.exec(select(Usage.user_id).where(Usage.workspace_id == workspace_id)).all())
+        active_users_count = len(active_user_ids)
+        doc_count = len(s.exec(select(Document).where(Document.workspace_id == workspace_id)).all())
+        
+        transactions = s.exec(select(Transaction).where(Transaction.workspace_id == workspace_id)).all()
+        total_deposits_usdc = sum(t.amount_usdc for t in transactions)
+        
+        # 2. Queries over time (last 30 days)
+        today = datetime.now(timezone.utc).date()
+        date_map = {}
+        for i in range(30):
+            day = today - timedelta(days=i)
+            date_map[day.strftime("%Y-%m-%d")] = 0
+            
+        usages = s.exec(select(Usage).where(Usage.workspace_id == workspace_id)).all()
+        for u in usages:
+            if isinstance(u.created_at, str):
+                try:
+                    dt = datetime.fromisoformat(u.created_at.replace("Z", "+00:00")).date()
+                except Exception:
+                    continue
+            else:
+                dt = u.created_at.date()
+            dt_str = dt.strftime("%Y-%m-%d")
+            if dt_str in date_map:
+                date_map[dt_str] += 1
+                
+        queries_over_time = [{"date": k, "count": v} for k, v in sorted(date_map.items())]
+        
+        # 3. Recent Queries
+        recent_usages = s.exec(select(Usage).where(Usage.workspace_id == workspace_id).order_by(Usage.created_at.desc()).limit(15)).all()
+        top_queries = []
+        for u in recent_usages:
+            usr = s.get(User, u.user_id)
+            top_queries.append({
+                "id": u.id,
+                "question": u.question,
+                "user_name": usr.name if usr else "Unknown",
+                "created_at": u.created_at.isoformat() if isinstance(u.created_at, datetime) else str(u.created_at)
+            })
+            
+        # 4. Most referenced documents from ChatMessage.sources
+        messages = s.exec(select(ChatMessage).where(ChatMessage.workspace_id == workspace_id).where(ChatMessage.role == "assistant")).all()
+        doc_citations = {}
+        for m in messages:
+            if m.sources:
+                try:
+                    sources_data = json.loads(m.sources)
+                    for src in sources_data:
+                        src_name = src.get("source")
+                        if src_name:
+                            doc_citations[src_name] = doc_citations.get(src_name, 0) + 1
+                except Exception:
+                    pass
+        top_documents = [{"source": k, "count": v} for k, v in sorted(doc_citations.items(), key=lambda x: x[1], reverse=True)[:10]]
+        
+        # 5. Usage by user
+        user_queries_map = {}
+        for u in usages:
+            user_queries_map[u.user_id] = user_queries_map.get(u.user_id, 0) + 1
+            
+        users_in_ws = s.exec(select(User).where(User.workspace_id == workspace_id)).all()
+        user_stats = [
+            {
+                "id": usr.id,
+                "name": usr.name,
+                "email": usr.email,
+                "role": usr.role,
+                "queries": user_queries_map.get(usr.id, 0)
+            }
+            for usr in users_in_ws
+        ]
+        user_stats.sort(key=lambda x: x["queries"], reverse=True)
+        
+        # 6. Combined Audit Log
+        audit_events = []
+        docs = s.exec(select(Document).where(Document.workspace_id == workspace_id)).all()
+        for d in docs:
+            usr = s.get(User, d.uploader_id)
+            audit_events.append({
+                "type": "document_upload",
+                "detail": f"Document '{d.source}' indexed with {d.n_chunks} chunks (visibility: {d.visibility})",
+                "user_name": usr.name if usr else "System",
+                "created_at": d.created_at
+            })
+            
+        for t in transactions:
+            usr = s.get(User, t.user_id)
+            audit_events.append({
+                "type": "deposit",
+                "detail": f"Deposited {t.amount_usdc} USDC for {t.credits_added} credits (hash: {t.tx_hash[:10]}...)",
+                "user_name": usr.name if usr else "System",
+                "created_at": t.created_at
+            })
+            
+        for u in usages:
+            usr = s.get(User, u.user_id)
+            audit_events.append({
+                "type": "query",
+                "detail": f"Asked: '{u.question[:60]}...'",
+                "user_name": usr.name if usr else "Unknown",
+                "created_at": u.created_at
+            })
+            
+        def _get_time(ev):
+            t_val = ev["created_at"]
+            if isinstance(t_val, str):
+                try:
+                    return datetime.fromisoformat(t_val.replace("Z", "+00:00"))
+                except Exception:
+                    return datetime.min.replace(tzinfo=timezone.utc)
+            return t_val if t_val.tzinfo else t_val.replace(tzinfo=timezone.utc)
+            
+        audit_events.sort(key=_get_time, reverse=True)
+        audit_events = audit_events[:25]
+        
+        for e in audit_events:
+            if isinstance(e["created_at"], datetime):
+                e["created_at"] = e["created_at"].isoformat()
+                
+        return {
+            "workspace_id": workspace_id,
+            "workspace_name": ws.name,
+            "total_queries": total_queries,
+            "active_users_count": active_users_count,
+            "total_users_count": total_users_count,
+            "doc_count": doc_count,
+            "total_deposits_usdc": total_deposits_usdc,
+            "queries_over_time": queries_over_time,
+            "top_queries": top_queries,
+            "top_documents": top_documents,
+            "user_stats": user_stats,
+            "audit_logs": audit_events
+        }
+
+

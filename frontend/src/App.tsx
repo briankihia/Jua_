@@ -1023,6 +1023,9 @@ function SystemAdminPanel() {
   const [updatingCreditsId, setUpdatingCreditsId] = useState<number | null>(null);
   const [togglingActiveId, setTogglingActiveId] = useState<number | null>(null);
 
+  // Analytics Drawer state
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<number | null>(null);
+
   async function load() {
     setLoading(true);
     setError("");
@@ -1231,21 +1234,34 @@ function SystemAdminPanel() {
                       </div>
                     </td>
                     <td style={{ textAlign: "right" }}>
-                      <button
-                        className={active ? "secondary" : ""}
-                        onClick={() => handleToggleActive(w.id)}
-                        disabled={togglingActiveId === w.id}
-                        style={{
-                          padding: "6px 12px",
-                          fontSize: 12,
-                          height: "auto",
-                          backgroundColor: active ? "rgba(232, 65, 66, 0.15)" : "rgba(52, 211, 153, 0.15)",
-                          color: active ? "var(--accent)" : "var(--good)",
-                          border: active ? "1px solid var(--accent)" : "1px solid var(--good)"
-                        }}
-                      >
-                        {togglingActiveId === w.id ? "…" : (active ? "Suspend" : "Activate")}
-                      </button>
+                      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                        <button
+                          className="secondary"
+                          onClick={() => setSelectedWorkspaceId(w.id)}
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            height: "auto",
+                          }}
+                        >
+                          Analytics 📊
+                        </button>
+                        <button
+                          className={active ? "secondary" : ""}
+                          onClick={() => handleToggleActive(w.id)}
+                          disabled={togglingActiveId === w.id}
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            height: "auto",
+                            backgroundColor: active ? "rgba(232, 65, 66, 0.15)" : "rgba(52, 211, 153, 0.15)",
+                            color: active ? "var(--accent)" : "var(--good)",
+                            border: active ? "1px solid var(--accent)" : "1px solid var(--good)"
+                          }}
+                        >
+                          {togglingActiveId === w.id ? "…" : (active ? "Suspend" : "Activate")}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1257,6 +1273,314 @@ function SystemAdminPanel() {
 
       {error && <div className="err" style={{ padding: "10px 14px", borderRadius: 8 }}>{error}</div>}
       {success && <div className="ok" style={{ padding: "10px 14px", borderRadius: 8 }}>{success}</div>}
+
+      {selectedWorkspaceId !== null && (
+        <WorkspaceAnalyticsDrawer
+          workspaceId={selectedWorkspaceId}
+          onClose={() => setSelectedWorkspaceId(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ================================================= WorkspaceAnalyticsDrawer ===
+interface AnalyticsData {
+  workspace_id: number;
+  workspace_name: string;
+  total_queries: number;
+  active_users_count: number;
+  total_users_count: number;
+  doc_count: number;
+  total_deposits_usdc: number;
+  queries_over_time: { date: string; count: number }[];
+  top_queries: { id: number; question: string; user_name: string; created_at: string }[];
+  top_documents: { source: string; count: number }[];
+  user_stats: { id: number; name: string; email: string; role: string; queries: number }[];
+  audit_logs: { type: string; detail: string; user_name: string; created_at: string }[];
+}
+
+function WorkspaceAnalyticsDrawer({ workspaceId, onClose }: { workspaceId: number; onClose: () => void }) {
+  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api.superAdmin.getWorkspaceAnalytics(workspaceId);
+      setData(res);
+    } catch (e: any) {
+      setError(`Failed to fetch analytics: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, [workspaceId]);
+
+  function formatTime(isoStr: string) {
+    try {
+      const dt = new Date(isoStr);
+      return dt.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+      return isoStr;
+    }
+  }
+
+  function renderChart() {
+    if (!data || !data.queries_over_time || data.queries_over_time.length === 0) return null;
+    
+    const chartData = data.queries_over_time;
+    const width = 740;
+    const height = 160;
+    const paddingLeft = 35;
+    const paddingRight = 15;
+    const paddingTop = 15;
+    const paddingBottom = 25;
+    
+    const chartWidth = width - paddingLeft - paddingRight;
+    const chartHeight = height - paddingTop - paddingBottom;
+    
+    const counts = chartData.map(d => d.count);
+    const maxCount = Math.max(...counts, 4);
+    
+    const yTicks = [0, Math.floor(maxCount / 2), maxCount];
+    const totalPoints = chartData.length;
+    const xLabelStep = Math.max(Math.floor(totalPoints / 5), 1);
+    
+    const points = chartData.map((d, idx) => {
+      const x = paddingLeft + (idx / (totalPoints - 1)) * chartWidth;
+      const y = paddingTop + chartHeight - (d.count / maxCount) * chartHeight;
+      return { x, y, ...d };
+    });
+    
+    const linePath = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    const areaPath = points.length > 0
+      ? `${linePath} L ${points[points.length - 1].x} ${paddingTop + chartHeight} L ${points[0].x} ${paddingTop + chartHeight} Z`
+      : '';
+      
+    return (
+      <svg className="chart-svg" viewBox={`0 0 ${width} ${height}`}>
+        <defs>
+          <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.3" />
+            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+        
+        {yTicks.map((val, idx) => {
+          const y = paddingTop + chartHeight - (val / maxCount) * chartHeight;
+          return (
+            <g key={`y-grid-${idx}`}>
+              <line className="chart-grid" x1={paddingLeft} y1={y} x2={width - paddingRight} y2={y} />
+              <text className="chart-axis-text" x={paddingLeft - 8} y={y + 3} textAnchor="end">{val}</text>
+            </g>
+          );
+        })}
+        
+        {chartData.map((d, idx) => {
+          if (idx % xLabelStep === 0 || idx === totalPoints - 1) {
+            const x = paddingLeft + (idx / (totalPoints - 1)) * chartWidth;
+            const y = paddingTop + chartHeight + 16;
+            const parts = d.date.split('-');
+            const label = parts.length >= 3 ? `${parts[1]}/${parts[2]}` : d.date;
+            return (
+              <text key={`x-lbl-${idx}`} className="chart-axis-text" x={x} y={y} textAnchor="middle">{label}</text>
+            );
+          }
+          return null;
+        })}
+        
+        {areaPath && <path className="chart-area" d={areaPath} />}
+        {linePath && <path className="chart-line" d={linePath} />}
+        
+        {points.map((p, idx) => {
+          if (p.count > 0) {
+            return (
+              <circle
+                key={`c-${idx}`}
+                cx={p.x}
+                cy={p.y}
+                r="3.5"
+                fill="var(--accent)"
+                stroke="var(--text)"
+                strokeWidth="1"
+              >
+                <title>{`${p.date}: ${p.count} searches`}</title>
+              </circle>
+            );
+          }
+          return null;
+        })}
+      </svg>
+    );
+  }
+
+  return (
+    <div className="analytics-drawer-overlay" onClick={onClose}>
+      <div className="analytics-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-header">
+          <h2>📊 {data ? data.workspace_name : "Workspace"} Analytics</h2>
+          <button className="close-btn" onClick={onClose}>×</button>
+        </div>
+
+        {loading && <div className="hint" style={{ fontSize: 15, margin: "40px 0", textAlign: "center" }}>Collecting reports and indexing data metrics...</div>}
+        {error && <div className="err" style={{ marginBottom: 20 }}>{error}</div>}
+
+        {!loading && data && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div className="analytics-cards">
+              <div className="analytics-card">
+                <span className="title">Searches Resolved</span>
+                <span className="value">{data.total_queries}</span>
+                <span className="subtext">credits spent</span>
+              </div>
+              <div className="analytics-card">
+                <span className="title">Active Engagement</span>
+                <span className="value">{data.active_users_count} / {data.total_users_count}</span>
+                <span className="subtext">members queried</span>
+              </div>
+              <div className="analytics-card">
+                <span className="title">Knowledge Docs</span>
+                <span className="value">{data.doc_count}</span>
+                <span className="subtext">files indexed</span>
+              </div>
+              <div className="analytics-card">
+                <span className="title">Avalanche Funding</span>
+                <span className="value">${data.total_deposits_usdc.toFixed(2)}</span>
+                <span className="subtext">USDC Fuji value</span>
+              </div>
+            </div>
+
+            <div className="chart-container">
+              <div className="chart-header">
+                <h4>Search Queries Over Time (Last 30 Days)</h4>
+              </div>
+              <div style={{ position: "relative" }}>
+                {renderChart()}
+              </div>
+            </div>
+
+            <div className="analytics-grid">
+              <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                <div className="analytics-section" style={{ flex: 1 }}>
+                  <h4>Most Cited Documents</h4>
+                  {data.top_documents.length === 0 ? (
+                    <div className="hint" style={{ fontSize: 13, padding: "10px 0" }}>No citations recorded yet. Documents will rank here as they are retrieved in answers.</div>
+                  ) : (
+                    <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse" }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid var(--border)" }}>
+                          <th style={{ textAlign: "left", padding: "6px 0", color: "var(--muted)", fontWeight: 500 }}>Filename</th>
+                          <th style={{ textAlign: "right", padding: "6px 0", color: "var(--muted)", fontWeight: 500 }}>Hits</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.top_documents.map((doc, idx) => (
+                          <tr key={`doc-${idx}`} style={{ borderBottom: idx === data.top_documents.length - 1 ? "none" : "1px solid rgba(255,255,255,0.05)" }}>
+                            <td style={{ padding: "8px 0", fontWeight: 500 }}>{doc.source}</td>
+                            <td style={{ padding: "8px 0", textAlign: "right", color: "var(--accent-2)", fontWeight: 600 }}>{doc.count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                <div className="analytics-section" style={{ flex: 1 }}>
+                  <h4>Recent Questions Asked</h4>
+                  {data.top_queries.length === 0 ? (
+                    <div className="hint" style={{ fontSize: 13, padding: "10px 0" }}>No questions asked yet.</div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: "250px", overflowY: "auto" }}>
+                      {data.top_queries.map((q) => (
+                        <div key={q.id} style={{ display: "flex", flexDirection: "column", gap: 3, borderBottom: "1px solid rgba(255,255,255,0.05)", paddingBottom: 8 }}>
+                          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text)" }}>"{q.question}"</span>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--muted)" }}>
+                            <span>by {q.user_name}</span>
+                            <span>{formatTime(q.created_at)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                <div className="analytics-section" style={{ flex: 1 }}>
+                  <h4>User Leaderboard</h4>
+                  {data.user_stats.length === 0 ? (
+                    <div className="hint" style={{ fontSize: 13, padding: "10px 0" }}>No registered users.</div>
+                  ) : (
+                    <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse" }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid var(--border)" }}>
+                          <th style={{ textAlign: "left", padding: "6px 0", color: "var(--muted)", fontWeight: 500 }}>User</th>
+                          <th style={{ textAlign: "left", padding: "6px 0", color: "var(--muted)", fontWeight: 500 }}>Role</th>
+                          <th style={{ textAlign: "right", padding: "6px 0", color: "var(--muted)", fontWeight: 500 }}>Queries</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.user_stats.map((usr, idx) => (
+                          <tr key={usr.id} style={{ borderBottom: idx === data.user_stats.length - 1 ? "none" : "1px solid rgba(255,255,255,0.05)" }}>
+                            <td style={{ padding: "8px 0" }}>
+                              <div style={{ fontWeight: 600 }}>{usr.name}</div>
+                              <div style={{ fontSize: 11, color: "var(--muted)" }}>{usr.email}</div>
+                            </td>
+                            <td style={{ padding: "8px 0", textTransform: "capitalize", fontSize: 12 }}>{usr.role}</td>
+                            <td style={{ padding: "8px 0", textAlign: "right", fontWeight: 700, color: "var(--text)" }}>{usr.queries}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                <div className="analytics-section" style={{ flex: 1 }}>
+                  <h4>System Audit Trail</h4>
+                  {data.audit_logs.length === 0 ? (
+                    <div className="hint" style={{ fontSize: 13, padding: "10px 0" }}>No system activity recorded yet.</div>
+                  ) : (
+                    <div className="audit-feed">
+                      {data.audit_logs.map((log, idx) => {
+                        let badgeClass = "query";
+                        let label = "Query";
+                        if (log.type === "document_upload") {
+                          badgeClass = "upload";
+                          label = "Upload";
+                        } else if (log.type === "deposit") {
+                          badgeClass = "deposit";
+                          label = "Deposit";
+                        }
+                        
+                        return (
+                          <div className="audit-item" key={`audit-${idx}`}>
+                            <div className="audit-meta">
+                              <span className={`audit-badge ${badgeClass}`}>{label}</span>
+                              <span>{formatTime(log.created_at)}</span>
+                            </div>
+                            <div className="audit-detail">
+                              {log.detail}
+                            </div>
+                            <div style={{ fontSize: 10, color: "var(--muted)", textAlign: "right", marginTop: 2 }}>
+                              by {log.user_name}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

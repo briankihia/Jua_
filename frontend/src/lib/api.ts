@@ -114,5 +114,7 @@ export const api = {
         headers: headers({ "Content-Type": "application/json" }),
         body: JSON.stringify({ credits }),
       }).then(handle),
+    getWorkspaceAnalytics: (workspaceId: number) =>
+      fetch(`${BASE}/super-admin/workspaces/${workspaceId}/analytics`, { headers: headers() }).then(handle),
   },
 };
