@@ -8,6 +8,228 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
   const [usdcAmount, setUsdcAmount] = useState(0);
   const [txStatus, setTxStatus] = useState("");
   const [txSuccess, setTxSuccess] = useState(false);
+  const [activeTab, setActiveTab] = useState<"drive" | "github" | "onedrive">("drive");
+  const [copiedText, setCopiedText] = useState("");
+
+  const driveCode = `/**
+ * Google Apps Script for syncing Google Drive markdown/text files and Google Docs to Jua-Brain.
+ * 
+ * Instructions:
+ * 1. Open Google Sheets / Drive and create a new Google Apps Script.
+ * 2. Paste this code into the editor.
+ * 3. Replace the JUA_URL, USER_EMAIL, USER_PASSWORD, and DRIVE_FOLDER_ID values below.
+ * 4. Run \`syncVaultToJua\` manually to test.
+ * 5. Add a Trigger (clock icon in left sidebar) to run \`syncVaultToJua\` hourly.
+ */
+const JUA_URL = "https://api.jua.com"; // Replace with your backend URL
+const DRIVE_FOLDER_ID = "YOUR_DRIVE_FOLDER_ID"; // Replace with your folder ID
+
+// Credentials of your Workspace admin user
+const USER_EMAIL = "admin@company.com";     // e.g. "admin@company.com"
+const USER_PASSWORD = "YOUR_PASSWORD"; // Your account password
+
+function syncVaultToJua() {
+  Logger.log("Starting Jua-Brain sync from Google Drive...");
+  
+  // 1. Log in programmatically to get a fresh token for Workspace
+  let token;
+  try {
+    token = getAuthToken(USER_EMAIL, USER_PASSWORD);
+    Logger.log("Authenticated successfully!");
+  } catch (err) {
+    Logger.log("Auth error: " + err.toString());
+    return;
+  }
+
+  const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const syncFiles = [];
+  
+  // Recursively collect markdown, text files, and Google Docs
+  traverseFolder(folder, "", syncFiles);
+  
+  if (syncFiles.length === 0) {
+    Logger.log("No notes found to sync.");
+    return;
+  }
+  
+  Logger.log("Found " + syncFiles.length + " files. Syncing to Jua...");
+  
+  const url = JUA_URL.replace(/\\/$/, "") + "/sync/vault";
+  const payload = JSON.stringify({
+    files: syncFiles
+  });
+  
+  const options = {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      "Authorization": "Bearer " + token
+    },
+    payload: payload,
+    muteHttpExceptions: true
+  };
+  
+  try {
+    const response = UrlFetchApp.fetch(url, options);
+    const responseCode = response.getResponseCode();
+    const responseText = response.getContentText();
+    
+    if (responseCode === 200) {
+      const res = JSON.parse(responseText);
+      Logger.log("Sync complete! Synced: " + res.synced_count + " files. Updated document IDs: " + JSON.stringify(res.updated_doc_ids));
+    } else {
+      Logger.log("Error syncing: HTTP " + responseCode + " - " + responseText);
+    }
+  } catch (err) {
+    Logger.log("Execution error: " + err.toString());
+  }
+}
+
+/**
+ * Helper function to authenticate programmatically
+ */
+function getAuthToken(email, password) {
+  const url = JUA_URL.replace(/\\/$/, "") + "/auth/login";
+  const options = {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify({
+      email: email,
+      password: password
+    }),
+    muteHttpExceptions: true
+  };
+  
+  const response = UrlFetchApp.fetch(url, options);
+  const code = response.getResponseCode();
+  if (code === 200) {
+    const data = JSON.parse(response.getContentText());
+    return data.token;
+  } else {
+    throw new Error("HTTP " + code + ": " + response.getContentText());
+  }
+}
+
+/**
+ * Helper function to walk folder structure recursively
+ */
+function traverseFolder(folder, currentPath, fileList) {
+  // 1. Process files in current folder
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    const name = file.getName();
+    const mime = file.getMimeType();
+    
+    // Check if markdown, text, or a Google Doc
+    if (name.endsWith(".md") || name.endsWith(".txt") || name.endsWith(".markdown") || mime === "text/markdown" || mime === "text/plain" || mime === "application/vnd.google-apps.document") {
+      
+      let content;
+      try {
+        if (mime === "application/vnd.google-apps.document") {
+          // Open the Google Doc and extract the text programmatically
+          content = DocumentApp.openById(file.getId()).getBody().getText();
+        } else {
+          // Normal plain text / markdown file
+          content = file.getAs("text/plain").getDataAsString();
+        }
+        
+        const relativePath = currentPath ? currentPath + "/" + name : name;
+        fileList.push({
+          path: relativePath,
+          content: content
+        });
+      } catch (fileErr) {
+        Logger.log("Warning: Failed to read file '" + name + "': " + fileErr.toString());
+      }
+    }
+  }
+  
+  // 2. Recurse into subfolders
+  const subfolders = folder.getFolders();
+  while (subfolders.hasNext()) {
+    const subfolder = subfolders.next();
+    const name = subfolder.getName();
+    
+    // Skip hidden folders (e.g. .obsidian config folders)
+    if (!name.startsWith(".")) {
+      const relativePath = currentPath ? currentPath + "/" + name : name;
+      traverseFolder(subfolder, relativePath, fileList);
+    }
+  }
+}`;
+
+  const githubCode = `name: Sync Docs to Jua
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'docs/**'
+      - 'README.md'
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Sync Documents
+        run: |
+          FILES_JSON="[]"
+          for file in \$(find docs -name "*.md" -o -name "*.txt"); do
+            CONTENT=\$(cat "\$file" | jq -Rs .)
+            FILES_JSON=\$(echo "\$FILES_JSON" | jq --arg path "\$file" --arg content "\$CONTENT" '. + [{path: \$path, content: \$content}]')
+          done
+          
+          curl -X POST "https://api.jua.com/sync/vault" \\
+            -H "Content-Type: application/json" \\
+            -H "Authorization: Bearer \\\${{ secrets.JUA_API_TOKEN }}" \\
+            -d "{\\"files\\": \$FILES_JSON}"`;
+
+  const onedriveCode = `// Node.js OneDrive Sync Webhook Handler
+const axios = require('axios');
+
+async function handleOneDriveWebhook(notification) {
+  const { resource, tenantId } = notification;
+  
+  // Authenticate using Client Credentials Flow
+  const tokenRes = await axios.post(\`https://login.microsoftonline.com/\${tenantId}/oauth2/v2.0/token\`, 
+    new URLSearchParams({
+      client_id: process.env.AZURE_CLIENT_ID,
+      client_secret: process.env.AZURE_CLIENT_SECRET,
+      scope: 'https://graph.microsoft.com/.default',
+      grant_type: 'client_credentials'
+    })
+  );
+  
+  const accessToken = tokenRes.data.access_token;
+  
+  // Retrieve file metadata
+  const fileData = await axios.get(\`https://graph.microsoft.com/v1.0/\${resource}\`, {
+    headers: { Authorization: \`Bearer \${accessToken}\` }
+  });
+  
+  // Download content
+  const contentRes = await axios.get(fileData.data['@microsoft.graph.downloadUrl']);
+  
+  // Sync to Jua API
+  await axios.post('https://api.jua.com/sync/vault', {
+    files: [{
+      path: fileData.data.name,
+      content: contentRes.data
+    }]
+  }, {
+    headers: { Authorization: \`Bearer \${process.env.JUA_API_TOKEN}\` }
+  });
+}`;
+
+  const handleCopy = (text: string, label: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedText(label);
+    setTimeout(() => setCopiedText(""), 2000);
+  };
+
 
   const fullAnswer = "International flights are reimbursed at economy rate, up to a fixed cap per trip.";
 
@@ -77,6 +299,8 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
           <ul>
             <li><a href="#guardrail">Guardrails</a></li>
             <li><a href="#privacy">Privacy</a></li>
+            <li><a href="#analytics">Analytics</a></li>
+            <li><a href="#integrations">Integrations</a></li>
             <li><a href="#how">How it works</a></li>
             <li><a href="#wallet">Avalanche credits</a></li>
           </ul>
@@ -235,6 +459,101 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
         </div>
       </section>
 
+      <section id="analytics">
+        <div className="wrap">
+          <div className="section-label">Workspace Analytics</div>
+          <h2>Monitor query volumes, cache performance, and user activity.</h2>
+          <p className="section-sub">Gain deep insights into your workspace usage. Track search queries, source coverage, user leaderboards, and on-chain credit consumption in real-time.</p>
+          
+          <div className="analytics-home-grid reveal">
+            <div className="mini-analytics-card">
+              <div className="mac-kpis">
+                <div className="mac-kpi">
+                  <span className="label">Total Queries</span>
+                  <span className="val">14,802</span>
+                  <span className="trend positive">↑ 12.4%</span>
+                </div>
+                <div className="mac-kpi">
+                  <span className="label">Cache Hit Rate</span>
+                  <span className="val">42.8%</span>
+                  <span className="trend positive">↑ 3.1%</span>
+                </div>
+                <div className="mac-kpi">
+                  <span className="label">Active Users</span>
+                  <span className="val">184</span>
+                  <span className="trend positive">↑ 8.2%</span>
+                </div>
+                <div className="mac-kpi">
+                  <span className="label">USDC Saved</span>
+                  <span className="val">2,492</span>
+                  <span className="trend positive">↑ 15.0%</span>
+                </div>
+              </div>
+              
+              <div className="mac-chart-container">
+                <div className="mac-chart-header">
+                  <span>Query Ingestion vs Cache Hits (Last 7 Days)</span>
+                  <div className="legend">
+                    <span className="leg-item"><span className="leg-dot total"></span>Total Queries</span>
+                    <span className="leg-item"><span className="leg-dot cache"></span>Cache Hits</span>
+                  </div>
+                </div>
+                <div className="mac-svg-wrap">
+                  <svg viewBox="0 0 500 120" className="mac-svg-chart" fill="none" stroke="currentColor">
+                    <defs>
+                      <linearGradient id="totalGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--red)" stopOpacity="0.25" />
+                        <stop offset="100%" stopColor="var(--red)" stopOpacity="0.0" />
+                      </linearGradient>
+                      <linearGradient id="cacheGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--gold)" stopOpacity="0.2" />
+                        <stop offset="100%" stopColor="var(--gold)" stopOpacity="0.0" />
+                      </linearGradient>
+                    </defs>
+                    
+                    {/* Dotted gridlines */}
+                    <line x1="0" y1="30" x2="500" y2="30" stroke="var(--glass-border)" strokeDasharray="3,3" />
+                    <line x1="0" y1="60" x2="500" y2="60" stroke="var(--glass-border)" strokeDasharray="3,3" />
+                    <line x1="0" y1="90" x2="500" y2="90" stroke="var(--glass-border)" strokeDasharray="3,3" />
+                    
+                    {/* Area fills */}
+                    <path d="M 0,110 L 80,85 L 160,95 L 240,45 L 320,60 L 400,30 L 480,20 L 480,120 L 0,120 Z" fill="url(#totalGrad)" />
+                    <path d="M 0,115 L 80,100 L 160,105 L 240,80 L 320,88 L 400,70 L 480,62 L 480,120 L 0,120 Z" fill="url(#cacheGrad)" />
+                    
+                    {/* Paths */}
+                    <path d="M 0,110 L 80,85 L 160,95 L 240,45 L 320,60 L 400,30 L 480,20" stroke="var(--red)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                    <path d="M 0,115 L 80,100 L 160,105 L 240,80 L 320,88 L 400,70 L 480,62" stroke="var(--gold)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    
+                    {/* Highlighting dots */}
+                    <circle cx="240" cy="45" r="4.5" fill="var(--red)" stroke="var(--ink)" strokeWidth="1.5" />
+                    <circle cx="400" cy="30" r="4.5" fill="var(--red)" stroke="var(--ink)" strokeWidth="1.5" />
+                    <circle cx="480" cy="20" r="4.5" fill="var(--red)" stroke="var(--ink)" strokeWidth="1.5" />
+                  </svg>
+                </div>
+                <div className="mac-chart-labels">
+                  <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+                </div>
+              </div>
+            </div>
+            
+            <div className="analytics-details">
+              <div className="detail-item">
+                <h4>Granular Tenant Boundaries</h4>
+                <p>Company Admins only see metrics for their own workspace. Super Admins retain global visibility across all tenants, powered by secured queries.</p>
+              </div>
+              <div className="detail-item">
+                <h4>Cache Performance Tuning</h4>
+                <p>Maximize credit efficiency by tracking hits on repeated queries. Jua caches verified documents locally, slashing latency down to milliseconds.</p>
+              </div>
+              <div className="detail-item">
+                <h4>User Activity Feed</h4>
+                <p>Audit search patterns, identify popular documents, and detect knowledge gaps where answers could not be found in the workspace vault.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section id="how">
         <div className="wrap">
           <div className="section-label">Getting started</div>
@@ -244,6 +563,117 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
             <div className="step reveal"><span className="num">1</span><h3>Connect your company</h3><p>The first person from a domain (like acme.com) to sign up becomes the workspace admin. Everyone after them waits for approval.</p></div>
             <div className="step reveal"><span className="num">2</span><h3>Fund on Avalanche</h3><p>Connect MetaMask or Core Wallet and top up query credits in USDC. Sub-second finality, no recurring card charges.</p></div>
             <div className="step reveal"><span className="num">3</span><h3>Query with citations</h3><p>Ask in plain language. Every answer streams in with the document, section, and page it came from.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="integrations">
+        <div className="wrap">
+          <div className="section-label">Enterprise Sync Hub</div>
+          <h2>Connect your company folders and codebase in minutes.</h2>
+          <p className="section-sub">Sync documents dynamically from Google Drive, GitHub, or Microsoft OneDrive. Jua automatically parses, chunks, and indexes your files in your private secure vault.</p>
+          
+          <div className="integration-tabs-card reveal">
+            <div className="tabs-header">
+              <button 
+                className={`tab-link ${activeTab === "drive" ? "active" : ""}`}
+                onClick={() => setActiveTab("drive")}
+              >
+                Google Drive
+              </button>
+              <button 
+                className={`tab-link ${activeTab === "github" ? "active" : ""}`}
+                onClick={() => setActiveTab("github")}
+              >
+                GitHub Repositories
+              </button>
+              <button 
+                className={`tab-link ${activeTab === "onedrive" ? "active" : ""}`}
+                onClick={() => setActiveTab("onedrive")}
+              >
+                Microsoft OneDrive
+              </button>
+            </div>
+            
+            <div className="tab-content">
+              {activeTab === "drive" && (
+                <div className="tab-pane">
+                  <div className="pane-info">
+                    <h3>Sync via Google Apps Script</h3>
+                    <p>Automate document synchronization by deploying a simple Apps Script. It runs on a time-based trigger, reading new or modified documents from a specified Google Drive folder and securely posting them to Jua's sync endpoint.</p>
+                    
+                    <div className="setup-steps">
+                      <div className="s-step"><span className="dot"></span> Copy the Google Drive Folder ID from your browser URL.</div>
+                      <div className="s-step"><span className="dot"></span> Go to <code>script.google.com</code> and create a new project.</div>
+                      <div className="s-step"><span className="dot"></span> Paste the script, replacing FOLDER_ID and API_TOKEN (from settings).</div>
+                      <div className="s-step"><span className="dot"></span> Add a Time-Driven Trigger (hourly or daily) to automate syncing.</div>
+                    </div>
+                  </div>
+                  
+                  <div className="code-box-container">
+                    <div className="code-box-header">
+                      <span>Google Apps Script Snippet</span>
+                      <button className="copy-btn" onClick={() => handleCopy(driveCode, "drive")}>
+                        {copiedText === "drive" ? "✓ Copied" : "Copy Code"}
+                      </button>
+                    </div>
+                    <pre className="code-box"><code>{driveCode}</code></pre>
+                  </div>
+                </div>
+              )}
+              
+              {activeTab === "github" && (
+                <div className="tab-pane">
+                  <div className="pane-info">
+                    <h3>Sync via GitHub Actions</h3>
+                    <p>Trigger document synchronization on every commit or merge. This GitHub Action filters for changes inside your documentation folder (e.g. <code>docs/</code>), packages the markdown files, and pushes them directly to your Jua Vault.</p>
+                    
+                    <div className="setup-steps">
+                      <div className="s-step"><span className="dot"></span> Add your <code>JUA_API_TOKEN</code> as a GitHub Repository Secret.</div>
+                      <div className="s-step"><span className="dot"></span> Create a workflow file at <code>.github/workflows/jua-sync.yml</code>.</div>
+                      <div className="s-step"><span className="dot"></span> Paste the YAML code to run on main branch pushes.</div>
+                      <div className="s-step"><span className="dot"></span> Commit the file to start syncing your repository readmes.</div>
+                    </div>
+                  </div>
+                  
+                  <div className="code-box-container">
+                    <div className="code-box-header">
+                      <span>GitHub Actions Workflow (YAML)</span>
+                      <button className="copy-btn" onClick={() => handleCopy(githubCode, "github")}>
+                        {copiedText === "github" ? "✓ Copied" : "Copy Code"}
+                      </button>
+                    </div>
+                    <pre className="code-box"><code>{githubCode}</code></pre>
+                  </div>
+                </div>
+              )}
+              
+              {activeTab === "onedrive" && (
+                <div className="tab-pane">
+                  <div className="pane-info">
+                    <h3>Sync via Microsoft Graph API</h3>
+                    <p>Register a daemon app in Microsoft Azure Active Directory to sync OneDrive or SharePoint libraries. The webhook triggers a serverless function that streams the updated documents into Jua.</p>
+                    
+                    <div className="setup-steps">
+                      <div className="s-step"><span className="dot"></span> Register an App in the Microsoft Entra ID (Azure AD) Portal.</div>
+                      <div className="s-step"><span className="dot"></span> Request Application Permission for <code>Files.Read.All</code>.</div>
+                      <div className="s-step"><span className="dot"></span> Deploy a webhook subscriber script to receive file update events.</div>
+                      <div className="s-step"><span className="dot"></span> Forward file downloads to the Jua sync API using the payload format.</div>
+                    </div>
+                  </div>
+                  
+                  <div className="code-box-container">
+                    <div className="code-box-header">
+                      <span>Node.js / Express Sync Webhook</span>
+                      <button className="copy-btn" onClick={() => handleCopy(onedriveCode, "onedrive")}>
+                        {copiedText === "onedrive" ? "✓ Copied" : "Copy Code"}
+                      </button>
+                    </div>
+                    <pre className="code-box"><code>{onedriveCode}</code></pre>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </section>
@@ -318,6 +748,8 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
           <div className="foot-links">
             <a href="#guardrail">Guardrails</a>
             <a href="#privacy">Privacy</a>
+            <a href="#analytics">Analytics</a>
+            <a href="#integrations">Integrations</a>
             <a href="#how">How it works</a>
             <a href="#wallet">Credits</a>
           </div>
