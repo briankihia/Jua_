@@ -5,7 +5,7 @@ import Homepage from "./Homepage";
 
 type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
 type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
-type Me = { id: number; name: string; role: string; email: string };
+type Me = { id: number; name: string; role: string; email: string; workspace_id?: number };
 type Thread = { id: string; title: string; created_at: string };
 type Doc = {
   id: number;
@@ -280,6 +280,7 @@ function ChatApp({
   const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "super-admin">("chat");
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [showAnalytics, setShowAnalytics] = useState(false);
 
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -666,7 +667,24 @@ function ChatApp({
 
         {activeView === "admin" && me.role === "admin" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Workspace Admin</h2>
+              <button
+                className="secondary"
+                onClick={() => setShowAnalytics(true)}
+                style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", fontSize: 13, height: "auto" }}
+              >
+                📊 View Company Analytics
+              </button>
+            </div>
             <ApprovalsPanel />
+            {showAnalytics && (
+              <WorkspaceAnalyticsDrawer
+                workspaceId={me.workspace_id || 0}
+                onClose={() => setShowAnalytics(false)}
+                isSuperAdmin={false}
+              />
+            )}
           </div>
         )}
 
@@ -1300,7 +1318,7 @@ interface AnalyticsData {
   audit_logs: { type: string; detail: string; user_name: string; created_at: string }[];
 }
 
-function WorkspaceAnalyticsDrawer({ workspaceId, onClose }: { workspaceId: number; onClose: () => void }) {
+function WorkspaceAnalyticsDrawer({ workspaceId, onClose, isSuperAdmin = true }: { workspaceId: number; onClose: () => void; isSuperAdmin?: boolean }) {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1309,7 +1327,9 @@ function WorkspaceAnalyticsDrawer({ workspaceId, onClose }: { workspaceId: numbe
     setLoading(true);
     setError("");
     try {
-      const res = await api.superAdmin.getWorkspaceAnalytics(workspaceId);
+      const res = isSuperAdmin
+        ? await api.superAdmin.getWorkspaceAnalytics(workspaceId)
+        : await api.getOwnWorkspaceAnalytics();
       setData(res);
     } catch (e: any) {
       setError(`Failed to fetch analytics: ${e.message}`);
