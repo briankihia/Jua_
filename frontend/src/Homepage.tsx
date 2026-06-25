@@ -599,14 +599,23 @@ async function handleOneDriveWebhook(notification) {
               {activeTab === "drive" && (
                 <div className="tab-pane">
                   <div className="pane-info">
-                    <h3>Sync via Google Apps Script</h3>
-                    <p>Automate document synchronization by deploying a simple Apps Script. It runs on a time-based trigger, reading new or modified documents from a specified Google Drive folder and securely posting them to Jua's sync endpoint.</p>
+                    <h3>Sync via Google Drive Apps Script</h3>
+                    <p>
+                      Automate document ingestion from your company Google Drive. This integration runs on a recurring trigger to sync a folder's files directly to Jua.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Supported Formats:</strong> Markdown files (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), and native Google Docs (extracted and parsed automatically).
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Automatic Updates:</strong> You do not need to create new files to push updates. Modifying an existing file in Google Drive updates the document in Jua. Only the changes you make are pushed to the Jua dashboard, keeping the indexing fast and efficient.
+                    </p>
                     
-                    <div className="setup-steps">
-                      <div className="s-step"><span className="dot"></span> Copy the Google Drive Folder ID from your browser URL.</div>
-                      <div className="s-step"><span className="dot"></span> Go to <code>script.google.com</code> and create a new project.</div>
-                      <div className="s-step"><span className="dot"></span> Paste the script, replacing FOLDER_ID and API_TOKEN (from settings).</div>
-                      <div className="s-step"><span className="dot"></span> Add a Time-Driven Trigger (hourly or daily) to automate syncing.</div>
+                    <div className="setup-steps" style={{ marginTop: "20px" }}>
+                      <div className="s-step"><span className="dot"></span> Create/choose a Google Drive folder and copy its ID from the browser URL.</div>
+                      <div className="s-step"><span className="dot"></span> Go to <code>script.google.com</code> and click "New Project".</div>
+                      <div className="s-step"><span className="dot"></span> Paste the Google Apps Script code snippet on the right.</div>
+                      <div className="s-step"><span className="dot"></span> Configure your credentials: set <code>USER_EMAIL</code>, <code>USER_PASSWORD</code>, and <code>DRIVE_FOLDER_ID</code>.</div>
+                      <div className="s-step"><span className="dot"></span> In Apps Script, click the clock icon (Triggers) and add a Time-driven trigger to run <code>syncVaultToJua</code> hourly.</div>
                     </div>
                   </div>
                   
@@ -625,14 +634,23 @@ async function handleOneDriveWebhook(notification) {
               {activeTab === "github" && (
                 <div className="tab-pane">
                   <div className="pane-info">
-                    <h3>Sync via GitHub Actions</h3>
-                    <p>Trigger document synchronization on every commit or merge. This GitHub Action filters for changes inside your documentation folder (e.g. <code>docs/</code>), packages the markdown files, and pushes them directly to your Jua Vault.</p>
+                    <h3>Sync via GitHub Actions Workflow</h3>
+                    <p>
+                      Keep repository readme files and team wiki docs automatically aligned with your Jua Vault using a simple GitHub Actions CI/CD trigger.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>) and plain text (<code>.txt</code>) files nested in your repository folders.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Incremental Updates:</strong> There is no need to manually re-add documents. When files are modified and pushed to your branch, the GitHub Action automatically sends the updated contents. Jua tracks file paths to refresh existing documents in place, rather than duplicating them.
+                    </p>
                     
-                    <div className="setup-steps">
-                      <div className="s-step"><span className="dot"></span> Add your <code>JUA_API_TOKEN</code> as a GitHub Repository Secret.</div>
-                      <div className="s-step"><span className="dot"></span> Create a workflow file at <code>.github/workflows/jua-sync.yml</code>.</div>
-                      <div className="s-step"><span className="dot"></span> Paste the YAML code to run on main branch pushes.</div>
-                      <div className="s-step"><span className="dot"></span> Commit the file to start syncing your repository readmes.</div>
+                    <div className="setup-steps" style={{ marginTop: "20px" }}>
+                      <div className="s-step"><span className="dot"></span> In your Jua profile settings, copy your API credentials token.</div>
+                      <div className="s-step"><span className="dot"></span> Navigate to GitHub settings and add <code>JUA_API_TOKEN</code> as a Repository Secret.</div>
+                      <div className="s-step"><span className="dot"></span> Create a workflow file at <code>.github/workflows/jua-sync.yml</code> in your codebase.</div>
+                      <div className="s-step"><span className="dot"></span> Paste the YAML code snippet. Adjust the branch or paths (e.g. <code>docs/**</code>) if needed.</div>
+                      <div className="s-step"><span className="dot"></span> Push the workflow file. Any future commit updates the corresponding documents in Jua automatically.</div>
                     </div>
                   </div>
                   
@@ -651,14 +669,23 @@ async function handleOneDriveWebhook(notification) {
               {activeTab === "onedrive" && (
                 <div className="tab-pane">
                   <div className="pane-info">
-                    <h3>Sync via Microsoft Graph API</h3>
-                    <p>Register a daemon app in Microsoft Azure Active Directory to sync OneDrive or SharePoint libraries. The webhook triggers a serverless function that streams the updated documents into Jua.</p>
+                    <h3>Sync via Microsoft OneDrive Webhook</h3>
+                    <p>
+                      Integrate with Microsoft 365. Receive real-time push notifications when documents change in your team's OneDrive or SharePoint library.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>) and plain text (<code>.txt</code>) files located inside your shared folders.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Seamless Sync:</strong> Only modified files are processed and synced. When a collaborator edits a shared file in OneDrive, Microsoft Graph triggers a webhook. The webhook server downloads the changes and updates the file on your Jua dashboard.
+                    </p>
                     
-                    <div className="setup-steps">
-                      <div className="s-step"><span className="dot"></span> Register an App in the Microsoft Entra ID (Azure AD) Portal.</div>
-                      <div className="s-step"><span className="dot"></span> Request Application Permission for <code>Files.Read.All</code>.</div>
-                      <div className="s-step"><span className="dot"></span> Deploy a webhook subscriber script to receive file update events.</div>
-                      <div className="s-step"><span className="dot"></span> Forward file downloads to the Jua sync API using the payload format.</div>
+                    <div className="setup-steps" style={{ marginTop: "20px" }}>
+                      <div className="s-step"><span className="dot"></span> Register a new Application in the Microsoft Entra ID (Azure AD) portal.</div>
+                      <div className="s-step"><span className="dot"></span> Grant Application Permissions for <code>Files.Read.All</code> and <code>Sites.Read.All</code>.</div>
+                      <div className="s-step"><span className="dot"></span> Host the provided Node.js sync webhook script on a serverless function or public server.</div>
+                      <div className="s-step"><span className="dot"></span> Create a Microsoft Graph Subscription for change notifications on your folder path.</div>
+                      <div className="s-step"><span className="dot"></span> Edits made to your OneDrive documents will instantly update in Jua in the background.</div>
                     </div>
                   </div>
                   
@@ -679,7 +706,7 @@ async function handleOneDriveWebhook(notification) {
       </section>
 
       <section id="wallet">
-        <div className="wrap" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "40px", alignItems: "center" }}>
+        <div className="wrap wallet-grid">
           <div>
             <div className="section-label">Paid on avalanche</div>
             <h2>Top up credits directly. No subscriptions, no middlemen.</h2>

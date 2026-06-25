@@ -464,6 +464,8 @@
   backdrop-filter: blur(16px);
   margin-top: 32px;
   box-shadow: 0 30px 80px -30px rgba(0,0,0,0.6);
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .tabs-header {
@@ -501,18 +503,20 @@
 
 .tab-content {
   padding: 24px;
+  min-width: 0;
 }
 
 .tab-pane {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 32px;
   align-items: start;
+  min-width: 0;
 }
 
 @media (max-width: 900px) {
   .tab-pane {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
 }
@@ -571,6 +575,10 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .code-box-header {
@@ -612,4 +620,47 @@
   max-height: 380px;
   background: transparent;
   border: none;
+}
+
+/* ---------- RESPONSIVE WALLET GRID ---------- */
+.wallet-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  align-items: center;
+}
+
+@media (max-width: 860px) {
+  .wallet-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  .homepage-body .wallet-card {
+    max-width: 100%;
+    margin: 0 auto;
+  }
+}
+
+/* ---------- RESPONSIVE INTEGRATION TAB SHOWCASE ---------- */
+@media (max-width: 600px) {
+  .tab-content {
+    padding: 16px 12px;
+  }
+  .tab-link {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+  .code-box {
+    padding: 12px;
+    font-size: 11px;
+  }
+  .mac-kpis {
+    gap: 10px;
+  }
+  .mac-kpi {
+    padding: 10px 12px;
+  }
+  .mac-kpi .val {
+    font-size: 20px;
+  }
 }
