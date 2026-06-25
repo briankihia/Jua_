@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel
 
@@ -101,3 +102,22 @@ class UserUpdate(BaseModel):
     name: str
     role: str
     status: str
+
+
+class AgentApiKeyCreate(BaseModel):
+    name: str
+    scopes: str = "read"  # Comma-separated: "read", "write", "admin"
+
+
+class AgentApiKeyResponse(BaseModel):
+    id: int
+    name: str
+    scopes: str
+    created_at: datetime
+    raw_key: Optional[str] = None
+
+
+class WebhookSubscriptionCreate(BaseModel):
+    url: str
+    event_type: str
+

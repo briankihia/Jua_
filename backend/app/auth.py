@@ -8,7 +8,7 @@ from sqlmodel import select
 
 from .config import settings
 from .db import get_session
-from .models import User
+from .models import User, AgentApiKey
 
 
 # --------------------------------------------------------------- passwords ---
@@ -47,8 +47,30 @@ def current_user(authorization: str | None = Header(default=None)) -> User:
             if not user:
                 user = s.get(User, 1)
             if user:
+                user._agent_scopes = ["read", "write", "admin"]
                 return user
             raise HTTPException(status_code=401, detail="No valid admin user found for sync.")
+
+    if token.startswith("kuzana_"):
+        import hashlib
+        key_hash = hashlib.sha256(token.encode()).hexdigest()
+        with get_session() as s:
+            agent_key = s.exec(
+                select(AgentApiKey).where(AgentApiKey.key_hash == key_hash, AgentApiKey.is_active == True)
+            ).first()
+            if not agent_key:
+                raise HTTPException(status_code=401, detail="Invalid or inactive API Key.")
+            
+            user = s.get(User, agent_key.user_id)
+            if user is None:
+                raise HTTPException(status_code=401, detail="Agent user no longer exists.")
+            if user.status == "suspended":
+                raise HTTPException(status_code=403, detail="Agent user has been suspended.")
+            if user.status == "pending_approval":
+                raise HTTPException(status_code=403, detail="Agent user is pending approval.")
+            
+            user._agent_scopes = [sc.strip() for sc in agent_key.scopes.split(",") if sc.strip()]
+            return user
 
     user_id = _user_id_from_token(token)
     with get_session() as s:
@@ -60,6 +82,18 @@ def current_user(authorization: str | None = Header(default=None)) -> User:
         if user.status == "pending_approval":
             raise HTTPException(status_code=403, detail="Your account is pending approval.")
         return user
+
+
+def check_agent_scope(user: User, required_scope: str) -> None:
+    """Verifies that if the user is an agent, they have the required scope."""
+    agent_scopes = getattr(user, "_agent_scopes", None)
+    if agent_scopes is not None:
+        if required_scope not in agent_scopes and "admin" not in agent_scopes:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Agent API key lacks the required '{required_scope}' scope."
+            )
+
 
 
 def allowed_visibilities(user: User) -> list[str]:

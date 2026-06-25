@@ -14,12 +14,13 @@ from .auth import (
     current_user,
     hash_password,
     verify_password,
+    check_agent_scope,
 )
 from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState
+from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -38,6 +39,9 @@ from .schemas import (
     WorkspaceCreditsUpdate,
     WorkspaceUpdate,
     UserUpdate,
+    AgentApiKeyCreate,
+    AgentApiKeyResponse,
+    WebhookSubscriptionCreate,
 )
 
 app = FastAPI(title="Jua")
@@ -102,6 +106,56 @@ def _seed_documents() -> None:
             )
             s.add(doc)
             s.commit()
+
+
+def dispatch_webhook_event(workspace_id: int, event_type: str, payload: dict) -> None:
+    """Dispatches a webhook event to all active subscribers of the workspace in a background thread."""
+    import urllib.request
+    import json
+    import threading
+    import time
+    from datetime import datetime, timezone
+    
+    def background_dispatch():
+        # Sleep slightly to allow the caller's DB transaction to commit
+        time.sleep(0.1)
+        try:
+            with get_session() as s:
+                subs = s.exec(
+                    select(WebhookSubscription).where(
+                        WebhookSubscription.workspace_id == workspace_id,
+                        WebhookSubscription.event_type == event_type,
+                        WebhookSubscription.is_active == True
+                    )
+                ).all()
+                
+                if not subs:
+                    return
+                    
+                for sub in subs:
+                    event_data = {
+                        "subscription_id": sub.id,
+                        "event_type": event_type,
+                        "workspace_id": workspace_id,
+                        "payload": payload,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
+                    try:
+                        req = urllib.request.Request(
+                            sub.url,
+                            data=json.dumps(event_data).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST"
+                        )
+                        with urllib.request.urlopen(req, timeout=5.0) as response:
+                            print(f"[WEBHOOK] Event '{event_type}' dispatched to {sub.url} - Status: {response.getcode()}")
+                    except Exception as e:
+                        print(f"[WEBHOOK] Error dispatching event '{event_type}' to {sub.url}: {e}")
+        except Exception as db_err:
+            print(f"[WEBHOOK] DB error in background dispatcher: {db_err}")
+
+    threading.Thread(target=background_dispatch, daemon=True).start()
+
 
 
 # ------------------------------------------------------------------- auth ---
@@ -327,6 +381,7 @@ async def ingest(
 # ------------------------------------------------------------------- query ---
 @app.post("/query", response_model=QueryResponse)
 def query(req: QueryRequest, user: User = Depends(current_user)):
+    check_agent_scope(user, "read")
     thread_id = req.thread_id
     if not thread_id:
         import uuid
@@ -398,6 +453,8 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         ws.credit_balance -= 1
         s.add(ws)
         s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+        if ws.credit_balance < 10:
+            dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": ws.credit_balance, "workspace_name": ws.name})
 
         sources = [
             Source(
@@ -428,6 +485,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
 
 @app.post("/query/stream")
 def query_stream(req: QueryRequest, user: User = Depends(current_user)):
+    check_agent_scope(user, "read")
     """Server-sent events: streams answer tokens, then a final event with sources."""
     thread_id = req.thread_id
     if not thread_id:
@@ -517,6 +575,8 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             ws.credit_balance -= 1
             s.add(ws)
             s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+            if ws.credit_balance < 10:
+                dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": ws.credit_balance, "workspace_name": ws.name})
 
             sources = [
                 Source(
@@ -959,6 +1019,7 @@ def get_document(doc_id: int, user: User = Depends(current_user)):
 
 @app.post("/documents")
 def create_document(body: DocumentCreate, user: User = Depends(current_user)):
+    check_agent_scope(user, "write")
     if body.visibility not in ("private", "management", "workspace"):
         raise HTTPException(400, "Invalid visibility.")
         
@@ -996,6 +1057,13 @@ def create_document(body: DocumentCreate, user: User = Depends(current_user)):
         s.commit()
         
         resolve_all_workspace_links(s, user.workspace_id)
+        
+        dispatch_webhook_event(
+            user.workspace_id,
+            "document.created",
+            {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
+        )
+        
         return {"id": doc.id, "chunks": n}
 
 
@@ -1041,6 +1109,7 @@ def edit_document(doc_id: int, body: DocumentUpdate, user: User = Depends(curren
 
 @app.post("/sync/vault")
 def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
+    check_agent_scope(user, "write")
     print(f"[SYNC] Received sync request from User ID {user.id} ({user.email}), Workspace ID {user.workspace_id}")
     with get_session() as s:
         updated_docs = []
@@ -1091,6 +1160,11 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     s.commit()
                     print(f"[SYNC] Document ID {doc.id} updated with {n} chunks.")
                     updated_docs.append(doc.id)
+                    dispatch_webhook_event(
+                        user.workspace_id,
+                        "document.created",
+                        {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
+                    )
                 else:
                     print(f"[SYNC] Document content matches exactly and exists in vector store. Skipping update/re-indexing.")
             else:
@@ -1123,6 +1197,11 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                 s.commit()
                 print(f"[SYNC] Document ID {doc.id} indexed with {n} chunks.")
                 updated_docs.append(doc.id)
+                dispatch_webhook_event(
+                    user.workspace_id,
+                    "document.created",
+                    {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
+                )
                 
         if updated_docs:
             print(f"[SYNC] Resolving workspace links for Workspace ID {user.workspace_id}")
@@ -1381,6 +1460,121 @@ def get_own_workspace_analytics(user: User = Depends(current_user)):
     if user.role not in ("admin", "super_admin"):
         raise HTTPException(403, "Access denied. Workspace administrators only.")
     return _get_workspace_analytics_data(user.workspace_id)
+
+
+# ------------------------------------------------------------- agent endpoints ---
+@app.post("/agent/api-keys", response_model=AgentApiKeyResponse)
+def create_api_key(body: AgentApiKeyCreate, user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Only workspace administrators or management can create agent API keys.")
+    
+    import secrets
+    import hashlib
+    raw_key = "kuzana_" + secrets.token_hex(20)
+    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+    
+    with get_session() as s:
+        agent_key = AgentApiKey(
+            workspace_id=user.workspace_id,
+            user_id=user.id,
+            key_hash=key_hash,
+            name=body.name,
+            scopes=body.scopes,
+            is_active=True
+        )
+        s.add(agent_key)
+        s.commit()
+        s.refresh(agent_key)
+        
+        return AgentApiKeyResponse(
+            id=agent_key.id,
+            name=agent_key.name,
+            scopes=agent_key.scopes,
+            created_at=agent_key.created_at,
+            raw_key=raw_key
+        )
+
+
+@app.get("/agent/api-keys", response_model=list[AgentApiKeyResponse])
+def list_api_keys(user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
+    with get_session() as s:
+        keys = s.exec(
+            select(AgentApiKey)
+            .where(AgentApiKey.workspace_id == user.workspace_id)
+            .where(AgentApiKey.is_active == True)
+        ).all()
+        return [
+            AgentApiKeyResponse(
+                id=k.id,
+                name=k.name,
+                scopes=k.scopes,
+                created_at=k.created_at
+            )
+            for k in keys
+        ]
+
+
+@app.delete("/agent/api-keys/{key_id}")
+def delete_api_key(key_id: int, user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
+    with get_session() as s:
+        key = s.get(AgentApiKey, key_id)
+        if not key or key.workspace_id != user.workspace_id:
+            raise HTTPException(404, "API Key not found.")
+        key.is_active = False
+        s.add(key)
+        s.commit()
+        return {"detail": "API Key revoked successfully."}
+
+
+@app.post("/agent/webhooks")
+def create_webhook(body: WebhookSubscriptionCreate, user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
+    if body.event_type not in ("credits.low", "document.created", "user.pending"):
+        raise HTTPException(400, "Invalid event type.")
+    with get_session() as s:
+        sub = WebhookSubscription(
+            workspace_id=user.workspace_id,
+            url=body.url,
+            event_type=body.event_type,
+            is_active=True
+        )
+        s.add(sub)
+        s.commit()
+        s.refresh(sub)
+        return {"id": sub.id, "url": sub.url, "event_type": sub.event_type, "created_at": sub.created_at}
+
+
+@app.get("/agent/webhooks")
+def list_webhooks(user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
+    with get_session() as s:
+        subs = s.exec(
+            select(WebhookSubscription)
+            .where(WebhookSubscription.workspace_id == user.workspace_id)
+            .where(WebhookSubscription.is_active == True)
+        ).all()
+        return [{"id": sub.id, "url": sub.url, "event_type": sub.event_type, "created_at": sub.created_at} for sub in subs]
+
+
+@app.delete("/agent/webhooks/{sub_id}")
+def delete_webhook(sub_id: int, user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Access denied. Workspace administrators or management only.")
+    with get_session() as s:
+        sub = s.get(WebhookSubscription, sub_id)
+        if not sub or sub.workspace_id != user.workspace_id:
+            raise HTTPException(404, "Subscription not found.")
+        sub.is_active = False
+        s.add(sub)
+        s.commit()
+        return {"detail": "Webhook subscription deleted successfully."}
+
 
 
 
