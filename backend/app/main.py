@@ -180,7 +180,7 @@ def me(user: User = Depends(current_user)):
     with get_session() as s:
         ws = s.get(Workspace, user.workspace_id)
         return {
-            "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email},
+            "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email, "workspace_id": user.workspace_id},
             "workspace": {"id": ws.id, "name": ws.name, "tier": ws.tier},
             "credits_remaining": ws.credit_balance,
         }
@@ -1142,9 +1142,7 @@ def super_admin_update_workspace_credits(workspace_id: int, body: WorkspaceCredi
         return {"id": ws.id, "credit_balance": ws.credit_balance}
 
 
-@app.get("/super-admin/workspaces/{workspace_id}/analytics")
-def super_admin_get_workspace_analytics(workspace_id: int, user: User = Depends(current_user)):
-    _require_super_admin(user)
+def _get_workspace_analytics_data(workspace_id: int) -> dict:
     from datetime import datetime, timedelta, timezone
     with get_session() as s:
         ws = s.get(Workspace, workspace_id)
@@ -1288,5 +1286,19 @@ def super_admin_get_workspace_analytics(workspace_id: int, user: User = Depends(
             "user_stats": user_stats,
             "audit_logs": audit_events
         }
+
+
+@app.get("/super-admin/workspaces/{workspace_id}/analytics")
+def super_admin_get_workspace_analytics(workspace_id: int, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    return _get_workspace_analytics_data(workspace_id)
+
+
+@app.get("/admin/workspace/analytics")
+def get_own_workspace_analytics(user: User = Depends(current_user)):
+    if user.role not in ("admin", "super_admin"):
+        raise HTTPException(403, "Access denied. Workspace administrators only.")
+    return _get_workspace_analytics_data(user.workspace_id)
+
 
 

@@ -47,6 +47,8 @@ export const api = {
     fetch(`${BASE}/admin/users/${id}/approve`, { method: "POST", headers: headers() }).then(handle),
   rejectUser: (id: number) =>
     fetch(`${BASE}/admin/users/${id}/reject`, { method: "POST", headers: headers() }).then(handle),
+  getOwnWorkspaceAnalytics: () =>
+    fetch(`${BASE}/admin/workspace/analytics`, { headers: headers() }).then(handle),
 
   me: () => fetch(`${BASE}/me`, { headers: headers() }).then(handle),
   history: (threadId?: string) => {
