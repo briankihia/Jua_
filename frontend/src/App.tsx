@@ -677,7 +677,7 @@ function ChatApp({
                 📊 View Company Analytics
               </button>
             </div>
-            <ApprovalsPanel />
+            <WorkspaceUsersPanel currentUserId={me.id} />
             {showAnalytics && (
               <WorkspaceAnalyticsDrawer
                 workspaceId={me.workspace_id || 0}
@@ -1044,6 +1044,48 @@ function SystemAdminPanel() {
   // Analytics Drawer state
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<number | null>(null);
 
+  // Edit workspace details modal state
+  const [editingWorkspace, setEditingWorkspace] = useState<AdminWorkspace | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDomains, setEditDomains] = useState("");
+  const [editTier, setEditTier] = useState("free");
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
+
+  async function handleSaveWorkspaceEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingWorkspace) return;
+    if (!editName.trim()) {
+      setError("Company Name cannot be empty.");
+      return;
+    }
+    setSavingWorkspace(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.superAdmin.updateWorkspace(editingWorkspace.id, {
+        name: editName.trim(),
+        allowed_domains: editDomains.trim(),
+        tier: editTier,
+      });
+      setSuccess(`Workspace "${editName}" updated successfully!`);
+      setEditingWorkspace(null);
+      await load();
+    } catch (e: any) {
+      setError(`Failed to update workspace: ${e.message}`);
+    } finally {
+      setSavingWorkspace(false);
+    }
+  }
+
+  function openEditWorkspace(w: AdminWorkspace) {
+    setEditingWorkspace(w);
+    setEditName(w.name);
+    setEditDomains(w.allowed_domains);
+    setEditTier(w.tier);
+    setError("");
+    setSuccess("");
+  }
+
   async function load() {
     setLoading(true);
     setError("");
@@ -1265,6 +1307,17 @@ function SystemAdminPanel() {
                           Analytics 📊
                         </button>
                         <button
+                          className="secondary"
+                          onClick={() => openEditWorkspace(w)}
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            height: "auto",
+                          }}
+                        >
+                          Edit ✏️
+                        </button>
+                        <button
                           className={active ? "secondary" : ""}
                           onClick={() => handleToggleActive(w.id)}
                           disabled={togglingActiveId === w.id}
@@ -1297,6 +1350,61 @@ function SystemAdminPanel() {
           workspaceId={selectedWorkspaceId}
           onClose={() => setSelectedWorkspaceId(null)}
         />
+      )}
+
+      {editingWorkspace !== null && (
+        <div className="modal-overlay" onClick={() => setEditingWorkspace(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <button className="modal-close" onClick={() => setEditingWorkspace(null)}>×</button>
+            <form onSubmit={handleSaveWorkspaceEdit} style={{ display: "flex", flexDirection: "column", gap: 16, padding: "20px 10px 10px 10px" }}>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Edit Company Details</h3>
+              
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Company Name</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="e.g. Acme Corp"
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Allowed Domains (comma-separated)</label>
+                <input
+                  type="text"
+                  value={editDomains}
+                  onChange={(e) => setEditDomains(e.target.value)}
+                  placeholder="e.g. acme.com, acme.io"
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Billing Tier</label>
+                <select value={editTier} onChange={(e) => setEditTier(e.target.value)}>
+                  <option value="free">Free Tier (capped limits)</option>
+                  <option value="pro">Pro Tier (medium limits)</option>
+                  <option value="org">Organization (unlimited custom limits)</option>
+                </select>
+              </div>
+
+              <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setEditingWorkspace(null)}
+                  disabled={savingWorkspace}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={savingWorkspace}>
+                  {savingWorkspace ? "Saving…" : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1607,17 +1715,44 @@ function WorkspaceAnalyticsDrawer({ workspaceId, onClose, isSuperAdmin = true }:
 
 
 // ======================================================= ApprovalsPanel ===
-function ApprovalsPanel() {
-  const [pending, setPending] = useState<{ id: number; name: string; email: string }[]>([]);
-  const [busy, setBusy] = useState<number | null>(null);
-  const [msg, setMsg] = useState("");
+// =================================================== WorkspaceUsersPanel ===
+interface WorkspaceUser {
+  id: number;
+  workspace_id: number;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  wallet_address: string;
+  created_at: string | null;
+}
+
+function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
+  const [users, setUsers] = useState<WorkspaceUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  // Edit user state
+  const [editingUser, setEditingUser] = useState<WorkspaceUser | null>(null);
+  const [editUserName, setEditUserName] = useState("");
+  const [editUserRole, setEditUserRole] = useState("");
+  const [editUserStatus, setEditUserStatus] = useState("");
+  const [savingUser, setSavingUser] = useState(false);
+
+  // Approval actions state
+  const [busyActionId, setBusyActionId] = useState<number | null>(null);
 
   async function load() {
+    setLoading(true);
+    setError("");
     try {
-      const list = await api.getPendingUsers();
-      setPending(list);
+      const list = await api.getWorkspaceUsers();
+      setUsers(list);
     } catch (e: any) {
-      console.error("Error loading pending users:", e);
+      setError(`Failed to load colleagues: ${e.message}`);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -1625,66 +1760,284 @@ function ApprovalsPanel() {
     load();
   }, []);
 
-  async function approve(id: number) {
-    setBusy(id);
-    setMsg("");
+  async function handleApprove(userId: number) {
+    setBusyActionId(userId);
+    setError("");
+    setSuccess("");
     try {
-      await api.approveUser(id);
-      setMsg("Colleague approved successfully ✓");
+      await api.approveUser(userId);
+      setSuccess("Colleague approved successfully ✓");
       await load();
     } catch (e: any) {
-      setMsg(`⚠️ ${e.message}`);
+      setError(`Failed to approve colleague: ${e.message}`);
     } finally {
-      setBusy(null);
+      setBusyActionId(null);
     }
   }
 
-  async function reject(id: number) {
-    setBusy(id);
-    setMsg("");
+  async function handleReject(userId: number) {
+    setBusyActionId(userId);
+    setError("");
+    setSuccess("");
     try {
-      await api.rejectUser(id);
-      setMsg("Colleague request rejected ✓");
+      await api.rejectUser(userId);
+      setSuccess("Colleague request rejected ✓");
       await load();
     } catch (e: any) {
-      setMsg(`⚠️ ${e.message}`);
+      setError(`Failed to reject colleague: ${e.message}`);
     } finally {
-      setBusy(null);
+      setBusyActionId(null);
     }
   }
+
+  async function handleSaveUserEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (!editUserName.trim()) {
+      setError("Name cannot be empty.");
+      return;
+    }
+    
+    // Prevent lockout check in UI
+    if (editingUser.id === currentUserId) {
+      if (editUserStatus !== "active") {
+        setError("Cannot suspend your own account.");
+        return;
+      }
+      if (editUserRole !== "admin") {
+        setError("Cannot demote your own administrative role.");
+        return;
+      }
+    }
+
+    setSavingUser(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.updateWorkspaceUser(editingUser.id, {
+        name: editUserName.trim(),
+        role: editUserRole,
+        status: editUserStatus,
+      });
+      setSuccess(`Updated details for "${editUserName}" successfully!`);
+      setEditingUser(null);
+      await load();
+    } catch (e: any) {
+      setError(`Failed to update colleague details: ${e.message}`);
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  function openEditUser(u: WorkspaceUser) {
+    setEditingUser(u);
+    setEditUserName(u.name);
+    setEditUserRole(u.role);
+    setEditUserStatus(u.status);
+    setError("");
+    setSuccess("");
+  }
+
+  async function toggleSuspendUser(u: WorkspaceUser) {
+    if (u.id === currentUserId) {
+      setError("Cannot suspend your own account.");
+      return;
+    }
+    const newStatus = u.status === "suspended" ? "active" : "suspended";
+    setLoading(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.updateWorkspaceUser(u.id, {
+        name: u.name,
+        role: u.role,
+        status: newStatus,
+      });
+      setSuccess(`Account for "${u.name}" has been ${newStatus === "suspended" ? "suspended" : "activated"}!`);
+      await load();
+    } catch (e: any) {
+      setError(`Failed to update user status: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const pendingUsers = users.filter(u => u.status === "pending_approval");
+  const activeOrSuspendedUsers = users.filter(u => u.status !== "pending_approval");
 
   return (
-    <div className="panel">
-      <h3>Colleague Approvals</h3>
-      {pending.length === 0 && (
-        <div className="hint" style={{ padding: "4px 0" }}>No pending approvals. Your workspace is fully in sync!</div>
-      )}
-      {pending.map((p) => (
-        <div className="doc" key={p.id} style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch", padding: "10px 0" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-            <span style={{ fontWeight: 600 }}>{p.name}</span>
-            <span style={{ fontSize: 11, color: "var(--muted)" }}>{p.email}</span>
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {/* 1. Pending Approvals */}
+      <div className="panel">
+        <h3>Colleague Approvals</h3>
+        {pendingUsers.length === 0 && (
+          <div className="hint" style={{ padding: "4px 0" }}>No pending approvals. Your workspace is fully in sync!</div>
+        )}
+        {pendingUsers.map((p) => (
+          <div className="doc" key={p.id} style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch", padding: "10px 0" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+              <span style={{ fontWeight: 600 }}>{p.name}</span>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>{p.email}</span>
+            </div>
+            <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+              <button
+                className="secondary"
+                onClick={() => handleReject(p.id)}
+                disabled={busyActionId !== null}
+                style={{ padding: "4px 10px", fontSize: 12, height: "auto" }}
+              >
+                Reject
+              </button>
+              <button
+                onClick={() => handleApprove(p.id)}
+                disabled={busyActionId !== null}
+                style={{ padding: "4px 12px", fontSize: 12, height: "auto" }}
+              >
+                {busyActionId === p.id ? "…" : "Approve"}
+              </button>
+            </div>
           </div>
-          <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
-            <button
-              className="secondary"
-              onClick={() => reject(p.id)}
-              disabled={busy !== null}
-              style={{ padding: "4px 10px", fontSize: 12, height: "auto" }}
-            >
-              Reject
-            </button>
-            <button
-              onClick={() => approve(p.id)}
-              disabled={busy !== null}
-              style={{ padding: "4px 12px", fontSize: 12, height: "auto" }}
-            >
-              {busy === p.id ? "…" : "Approve"}
-            </button>
+        ))}
+      </div>
+
+      {/* 2. Workspace Members Table */}
+      <div className="panel" style={{ overflowX: "auto" }}>
+        <h3>Workspace Members</h3>
+        {loading && users.length === 0 ? (
+          <div className="hint" style={{ padding: "10px 0" }}>Retrieving registered members...</div>
+        ) : (
+          <table className="super-admin-table" style={{ width: "100%", borderCollapse: "collapse", marginTop: 10 }}>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th style={{ textAlign: "right" }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {activeOrSuspendedUsers.map((u) => {
+                const isSelf = u.id === currentUserId;
+                const isSuspended = u.status === "suspended";
+                return (
+                  <tr key={u.id}>
+                    <td style={{ fontWeight: 600 }}>{u.name} {isSelf && <span style={{ color: "var(--muted)", fontWeight: "normal", fontSize: 11 }}>(you)</span>}</td>
+                    <td style={{ fontSize: 13, color: "var(--muted)" }}>{u.email}</td>
+                    <td>
+                      <span className={`badge tier-${u.role === "admin" ? "org" : u.role === "management" ? "pro" : "free"}`}>
+                        {u.role}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`badge ${isSuspended ? "suspended" : "active"}`}>
+                        {isSuspended ? "Suspended" : "Active"}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                        <button
+                          className="secondary"
+                          onClick={() => openEditUser(u)}
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            height: "auto",
+                          }}
+                        >
+                          Edit ✏️
+                        </button>
+                        <button
+                          className={isSuspended ? "" : "secondary"}
+                          onClick={() => toggleSuspendUser(u)}
+                          disabled={isSelf}
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            height: "auto",
+                            backgroundColor: isSuspended ? "rgba(52, 211, 153, 0.15)" : "rgba(232, 65, 66, 0.15)",
+                            color: isSuspended ? "var(--good)" : "var(--accent)",
+                            border: isSuspended ? "1px solid var(--good)" : "1px solid var(--accent)",
+                            opacity: isSelf ? 0.5 : 1
+                          }}
+                          title={isSelf ? "You cannot suspend your own account." : ""}
+                        >
+                          {isSuspended ? "Activate" : "Suspend"}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {error && <div className="err" style={{ padding: "10px 14px", borderRadius: 8 }}>{error}</div>}
+      {success && <div className="ok" style={{ padding: "10px 14px", borderRadius: 8 }}>{success}</div>}
+
+      {/* User Editing Modal */}
+      {editingUser !== null && (
+        <div className="modal-overlay" onClick={() => setEditingUser(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <button className="modal-close" onClick={() => setEditingUser(null)}>×</button>
+            <form onSubmit={handleSaveUserEdit} style={{ display: "flex", flexDirection: "column", gap: 16, padding: "20px 10px 10px 10px" }}>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Edit Member Details</h3>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Name</label>
+                <input
+                  type="text"
+                  value={editUserName}
+                  onChange={(e) => setEditUserName(e.target.value)}
+                  placeholder="Colleague's name"
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Workspace Role</label>
+                <select
+                  value={editUserRole}
+                  onChange={(e) => setEditUserRole(e.target.value)}
+                  disabled={editingUser.id === currentUserId}
+                >
+                  <option value="member">Member (read only/personal upload)</option>
+                  <option value="management">Management (leads/managers)</option>
+                  <option value="admin">Workspace Admin (full settings/approvals)</option>
+                </select>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Account Status</label>
+                <select
+                  value={editUserStatus}
+                  onChange={(e) => setEditUserStatus(e.target.value)}
+                  disabled={editingUser.id === currentUserId}
+                >
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                </select>
+              </div>
+
+              <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setEditingUser(null)}
+                  disabled={savingUser}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={savingUser}>
+                  {savingUser ? "Saving…" : "Save Changes"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
-      ))}
-      {msg && <div className={msg.startsWith("⚠️") ? "err" : "ok"} style={{ marginTop: 8 }}>{msg}</div>}
+      )}
     </div>
   );
 }

@@ -36,6 +36,8 @@ from .schemas import (
     SyncRequest,
     WorkspaceCreate,
     WorkspaceCreditsUpdate,
+    WorkspaceUpdate,
+    UserUpdate,
 )
 
 app = FastAPI(title="Jua")
@@ -172,6 +174,8 @@ def login(req: LoginRequest):
             raise HTTPException(401, "Incorrect email or password.")
         if user.status == "pending_approval":
             raise HTTPException(403, "Your account is pending approval by your company's administrator.")
+        if user.status == "suspended":
+            raise HTTPException(403, "Your account has been suspended by your company's administrator.")
         return _auth_payload(s, user)
 
 
@@ -845,6 +849,68 @@ def reject_user(target_user_id: int, user: User = Depends(current_user)):
         return {"status": "rejected", "user_id": target_user_id}
 
 
+@app.get("/admin/users")
+def get_workspace_users(user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        users = s.exec(
+            select(User)
+            .where(User.workspace_id == user.workspace_id)
+            .order_by(User.id)
+        ).all()
+        return [
+            {
+                "id": u.id,
+                "workspace_id": u.workspace_id,
+                "name": u.name,
+                "email": u.email,
+                "role": u.role,
+                "status": u.status,
+                "wallet_address": u.wallet_address,
+                "created_at": u.created_at.isoformat() if u.created_at else None,
+            }
+            for u in users
+        ]
+
+
+@app.put("/admin/users/{target_user_id}")
+def update_workspace_user(target_user_id: int, body: UserUpdate, user: User = Depends(current_user)):
+    _require_admin(user)
+    with get_session() as s:
+        target = s.get(User, target_user_id)
+        if not target or target.workspace_id != user.workspace_id:
+            raise HTTPException(404, "User not found in your workspace.")
+        
+        # Lockout safety check
+        if target.id == user.id:
+            if body.status != "active":
+                raise HTTPException(400, "Cannot suspend your own account.")
+            if body.role != user.role:
+                raise HTTPException(400, "Cannot demote or change your own role.")
+                
+        # Validate role
+        if body.role not in ("admin", "management", "member"):
+            raise HTTPException(400, f"Invalid role: {body.role}")
+            
+        # Validate status
+        if body.status not in ("active", "suspended", "pending_approval"):
+            raise HTTPException(400, f"Invalid status: {body.status}")
+            
+        target.name = body.name
+        target.role = body.role
+        target.status = body.status
+        s.add(target)
+        s.commit()
+        s.refresh(target)
+        return {
+            "id": target.id,
+            "name": target.name,
+            "role": target.role,
+            "status": target.status
+        }
+
+
+
 @app.get("/documents/graph")
 def get_document_graph(user: User = Depends(current_user)):
     with get_session() as s:
@@ -1140,6 +1206,22 @@ def super_admin_update_workspace_credits(workspace_id: int, body: WorkspaceCredi
         s.commit()
         s.refresh(ws)
         return {"id": ws.id, "credit_balance": ws.credit_balance}
+
+
+@app.put("/super-admin/workspaces/{workspace_id}")
+def super_admin_update_workspace(workspace_id: int, body: WorkspaceUpdate, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    with get_session() as s:
+        ws = s.get(Workspace, workspace_id)
+        if not ws:
+            raise HTTPException(404, "Workspace not found.")
+        ws.name = body.name
+        ws.allowed_domains = body.allowed_domains
+        ws.tier = body.tier
+        s.add(ws)
+        s.commit()
+        s.refresh(ws)
+        return ws
 
 
 def _get_workspace_analytics_data(workspace_id: int) -> dict:

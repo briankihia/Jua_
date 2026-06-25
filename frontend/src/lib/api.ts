@@ -50,6 +50,14 @@ export const api = {
   getOwnWorkspaceAnalytics: () =>
     fetch(`${BASE}/admin/workspace/analytics`, { headers: headers() }).then(handle),
 
+  getWorkspaceUsers: () => fetch(`${BASE}/admin/users`, { headers: headers() }).then(handle),
+  updateWorkspaceUser: (userId: number, body: { name: string; role: string; status: string }) =>
+    fetch(`${BASE}/admin/users/${userId}`, {
+      method: "PUT",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }).then(handle),
+
   me: () => fetch(`${BASE}/me`, { headers: headers() }).then(handle),
   history: (threadId?: string) => {
     const url = threadId ? `${BASE}/history?thread_id=${encodeURIComponent(threadId)}` : `${BASE}/history`;
@@ -118,5 +126,11 @@ export const api = {
       }).then(handle),
     getWorkspaceAnalytics: (workspaceId: number) =>
       fetch(`${BASE}/super-admin/workspaces/${workspaceId}/analytics`, { headers: headers() }).then(handle),
+    updateWorkspace: (workspaceId: number, body: { name: string; allowed_domains: string; tier: string }) =>
+      fetch(`${BASE}/super-admin/workspaces/${workspaceId}`, {
+        method: "PUT",
+        headers: headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      }).then(handle),
   },
 };

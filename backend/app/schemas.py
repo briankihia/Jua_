@@ -89,3 +89,15 @@ class WorkspaceCreate(BaseModel):
 
 class WorkspaceCreditsUpdate(BaseModel):
     credits: int
+
+
+class WorkspaceUpdate(BaseModel):
+    name: str
+    allowed_domains: str = ""
+    tier: str = "free"
+
+
+class UserUpdate(BaseModel):
+    name: str
+    role: str
+    status: str

@@ -70,7 +70,7 @@ export async function connectWallet(): Promise<string> {
             chainName: "Avalanche Fuji C-Chain",
             nativeCurrency: { name: "AVAX", symbol: "AVAX", decimals: 18 },
             rpcUrls: ["https://api.avax-test.network/ext/bc/C/rpc"],
-            blockExplorers: ["https://testnet.snowtrace.io"],
+            blockExplorerUrls: ["https://testnet.snowtrace.io"],
           },
         ],
       });

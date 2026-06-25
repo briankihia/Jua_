@@ -55,6 +55,10 @@ def current_user(authorization: str | None = Header(default=None)) -> User:
         user = s.get(User, user_id)
         if user is None:
             raise HTTPException(status_code=401, detail="User no longer exists.")
+        if user.status == "suspended":
+            raise HTTPException(status_code=403, detail="Your account has been suspended.")
+        if user.status == "pending_approval":
+            raise HTTPException(status_code=403, detail="Your account is pending approval.")
         return user
 
 
