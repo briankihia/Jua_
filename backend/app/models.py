@@ -36,6 +36,7 @@ class User(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
+
 class Document(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
@@ -95,4 +96,27 @@ class DocumentLink(SQLModel, table=True):
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
     source_doc_id: int = Field(foreign_key="document.id", index=True)
     target_doc_id: int = Field(foreign_key="document.id", index=True)
+
+
+class AgentApiKey(SQLModel, table=True):
+    __tablename__ = "agent_api_key"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    user_id: int = Field(foreign_key="user.id", index=True)  # The agent's designated user identity
+    key_hash: str = Field(index=True, unique=True)
+    name: str
+    scopes: str = "read"  # Comma-separated list: "read", "write", "admin"
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class WebhookSubscription(SQLModel, table=True):
+    __tablename__ = "webhook_subscription"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    url: str
+    event_type: str  # "credits.low" | "document.created" | "user.pending"
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
 
