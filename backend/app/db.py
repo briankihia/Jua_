@@ -76,6 +76,54 @@ def init_db() -> None:
                 print(f"Migration error thread_id: {e}")
                 s.rollback()
 
+        # Check workspace.monthly_query_limit
+        try:
+            s.execute(text("SELECT monthly_query_limit FROM workspace LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE workspace ADD COLUMN monthly_query_limit INTEGER DEFAULT 20"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error monthly_query_limit: {e}")
+                s.rollback()
+
+        # Check workspace.max_users
+        try:
+            s.execute(text("SELECT max_users FROM workspace LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE workspace ADD COLUMN max_users INTEGER DEFAULT 5"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error max_users: {e}")
+                s.rollback()
+
+        # Check workspace.billing_cycle_start
+        try:
+            s.execute(text("SELECT billing_cycle_start FROM workspace LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE workspace ADD COLUMN billing_cycle_start TIMESTAMP DEFAULT CURRENT_TIMESTAMP"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error billing_cycle_start: {e}")
+                s.rollback()
+
+        # Check workspace.billing_cycle_end
+        try:
+            s.execute(text("SELECT billing_cycle_end FROM workspace LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE workspace ADD COLUMN billing_cycle_end TIMESTAMP DEFAULT CURRENT_TIMESTAMP"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error billing_cycle_end: {e}")
+                s.rollback()
+
     _seed_demo()
 
 

@@ -20,7 +20,7 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription
+from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -42,6 +42,8 @@ from .schemas import (
     AgentApiKeyCreate,
     AgentApiKeyResponse,
     WebhookSubscriptionCreate,
+    TierConfigResponse,
+    TierConfigUpdate,
 )
 
 app = FastAPI(title="Jua")
@@ -55,10 +57,102 @@ app.add_middleware(
 from .mcp_router import router as mcp_router
 app.include_router(mcp_router, prefix="/mcp", tags=["mcp"])
 
+from datetime import datetime, timezone
+
+def add_one_month(dt: datetime) -> datetime:
+    month = dt.month
+    year = dt.year
+    day = dt.day
+    
+    next_month = month + 1
+    next_year = year
+    if next_month > 12:
+        next_month = 1
+        next_year += 1
+        
+    for d in range(day, 0, -1):
+        try:
+            return dt.replace(year=next_year, month=next_month, day=d)
+        except ValueError:
+            continue
+    return dt
+
+
+def check_and_rollover_billing_cycle(ws: Workspace, session) -> bool:
+    now = datetime.now(timezone.utc)
+    changed = False
+    
+    if ws.billing_cycle_start and ws.billing_cycle_start.tzinfo is None:
+        ws.billing_cycle_start = ws.billing_cycle_start.replace(tzinfo=timezone.utc)
+    if ws.billing_cycle_end and ws.billing_cycle_end.tzinfo is None:
+        ws.billing_cycle_end = ws.billing_cycle_end.replace(tzinfo=timezone.utc)
+
+    if not ws.billing_cycle_start:
+        ws.billing_cycle_start = ws.created_at or now
+        if ws.billing_cycle_start.tzinfo is None:
+            ws.billing_cycle_start = ws.billing_cycle_start.replace(tzinfo=timezone.utc)
+        changed = True
+    if not ws.billing_cycle_end:
+        ws.billing_cycle_end = add_one_month(ws.billing_cycle_start)
+        changed = True
+        
+    while now > ws.billing_cycle_end:
+        ws.billing_cycle_start = ws.billing_cycle_end
+        ws.billing_cycle_end = add_one_month(ws.billing_cycle_start)
+        changed = True
+        
+    if changed:
+        session.add(ws)
+        session.commit()
+        session.refresh(ws)
+        
+    return changed
+
+
+def get_queries_used_in_cycle(session, workspace_id: int, start: datetime, end: datetime) -> int:
+    return len(session.exec(
+        select(Usage)
+        .where(Usage.workspace_id == workspace_id)
+        .where(Usage.created_at >= start)
+        .where(Usage.created_at < end)
+    ).all())
+
+
+def get_tier_defaults(session, tier: str) -> tuple[int, int]:
+    cfg = session.exec(select(TierConfig).where(TierConfig.name == tier.lower())).first()
+    if cfg:
+        return cfg.monthly_query_limit, cfg.max_users
+    # Fallback
+    if tier.lower() == "starter":
+        return 500, 5
+    elif tier.lower() == "growth":
+        return 2500, 20
+    elif tier.lower() == "scale":
+        return 10000, 75
+    else:
+        return 20, 5
+
+
+def _seed_tiers() -> None:
+    with get_session() as s:
+        existing = s.exec(select(TierConfig)).first()
+        if existing:
+            return
+        defaults = [
+            {"name": "free", "display_name": "Free Tier", "monthly_price_usdc": 0.0, "monthly_query_limit": 20, "max_users": 5},
+            {"name": "starter", "display_name": "Team Starter", "monthly_price_usdc": 50.0, "monthly_query_limit": 500, "max_users": 5},
+            {"name": "growth", "display_name": "Team Growth", "monthly_price_usdc": 200.0, "monthly_query_limit": 2500, "max_users": 20},
+            {"name": "scale", "display_name": "Business Scale", "monthly_price_usdc": 800.0, "monthly_query_limit": 10000, "max_users": 75},
+        ]
+        for d in defaults:
+            s.add(TierConfig(**d))
+        s.commit()
+
 
 @app.on_event("startup")
 def _startup() -> None:
     init_db()
+    _seed_tiers()
     
     # Temporarily reset password for ceez@kuzana.co to demo1234 for login recovery
     try:
@@ -164,11 +258,14 @@ def dispatch_webhook_event(workspace_id: int, event_type: str, payload: dict) ->
 # ------------------------------------------------------------------- auth ---
 def _auth_payload(s, user: User) -> AuthResponse:
     ws = s.get(Workspace, user.workspace_id)
+    check_and_rollover_billing_cycle(ws, s)
+    used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+    remaining = max(0, ws.monthly_query_limit - used)
     return AuthResponse(
         token=create_token(user.id),
         user={"id": user.id, "name": user.name, "role": user.role, "email": user.email},
         workspace={"id": ws.id, "name": ws.name, "tier": ws.tier},
-        credits_remaining=ws.credit_balance,
+        credits_remaining=remaining,
     )
 
 
@@ -196,8 +293,17 @@ def signup(req: SignupRequest):
         if allowed and email_domain not in allowed:
             raise HTTPException(403, f"Your email domain (@{email_domain}) is not authorized for {ws.name}.")
 
+        # Seat limit verification
+        existing_users_count = len(s.exec(select(User).where(User.workspace_id == ws.id)).all())
+        if existing_users_count >= ws.max_users:
+            raise HTTPException(
+                403,
+                f"Cannot sign up: Your organization '{ws.name}' has reached its user seat limit ({ws.max_users}). "
+                "Contact your administrator to upgrade your plan."
+            )
+
         # First user is admin, subsequent users are pending_approval members
-        has_users = s.exec(select(User).where(User.workspace_id == ws.id)).first() is not None
+        has_users = existing_users_count > 0
         if not has_users:
             role = "admin"
             status = "active"
@@ -240,10 +346,24 @@ def login(req: LoginRequest):
 def me(user: User = Depends(current_user)):
     with get_session() as s:
         ws = s.get(Workspace, user.workspace_id)
+        check_and_rollover_billing_cycle(ws, s)
+        used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+        remaining = max(0, ws.monthly_query_limit - used)
+        current_users_count = len(s.exec(select(User).where(User.workspace_id == ws.id)).all())
         return {
             "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email, "workspace_id": user.workspace_id},
-            "workspace": {"id": ws.id, "name": ws.name, "tier": ws.tier},
-            "credits_remaining": ws.credit_balance,
+            "workspace": {
+                "id": ws.id, 
+                "name": ws.name, 
+                "tier": ws.tier,
+                "monthly_query_limit": ws.monthly_query_limit,
+                "monthly_queries_used": used,
+                "max_users": ws.max_users,
+                "current_users_count": current_users_count,
+                "billing_cycle_start": ws.billing_cycle_start.isoformat() if ws.billing_cycle_start else None,
+                "billing_cycle_end": ws.billing_cycle_end.isoformat() if ws.billing_cycle_end else None,
+            },
+            "credits_remaining": remaining,
         }
 
 
@@ -392,9 +512,11 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
 
     with get_session() as s:
         ws = s.get(Workspace, user.workspace_id)
-        if ws.credit_balance <= 0:
+        check_and_rollover_billing_cycle(ws, s)
+        used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+        if used >= ws.monthly_query_limit:
             raise HTTPException(
-                402, "Out of credits. Top up with USDC on Avalanche to keep asking."
+                402, f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."
             )
 
         non_private = [v for v in allowed_visibilities(user) if v != "private"]
@@ -431,7 +553,8 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
             s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg, thread_id=thread_id))
             s.commit()
-            return QueryResponse(answer=msg, sources=[], credits_remaining=ws.credit_balance, thread_id=thread_id)
+            remaining = max(0, ws.monthly_query_limit - used)
+            return QueryResponse(answer=msg, sources=[], credits_remaining=remaining, thread_id=thread_id)
 
         answer_text = generate_answer(req.question, public_hits)
 
@@ -452,12 +575,14 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                 f"You might want to collaborate with them!"
             )
 
-        # Deduct one credit and record usage.
-        ws.credit_balance -= 1
-        s.add(ws)
+        # Record usage and check limits
         s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
-        if ws.credit_balance < 10:
-            dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": ws.credit_balance, "workspace_name": ws.name})
+        s.commit()
+        
+        used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+        remaining = max(0, ws.monthly_query_limit - used)
+        if remaining < 10:
+            dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
         sources = [
             Source(
@@ -482,7 +607,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         )
         s.commit()
         return QueryResponse(
-            answer=answer_text, sources=sources, credits_remaining=ws.credit_balance, thread_id=thread_id
+            answer=answer_text, sources=sources, credits_remaining=remaining, thread_id=thread_id
         )
 
 
@@ -501,8 +626,10 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
     def gen():
         with get_session() as s:
             ws = s.get(Workspace, user.workspace_id)
-            if ws.credit_balance <= 0:
-                yield sse({"type": "error", "message": "Out of credits. Top up with USDC."})
+            check_and_rollover_billing_cycle(ws, s)
+            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+            if used >= ws.monthly_query_limit:
+                yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
                 return
 
             non_private = [v for v in allowed_visibilities(user) if v != "private"]
@@ -534,7 +661,8 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 yield sse({"type": "token", "text": msg})
                 s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg, thread_id=thread_id))
                 s.commit()
-                yield sse({"type": "done", "sources": [], "credits_remaining": ws.credit_balance, "thread_id": thread_id})
+                remaining = max(0, ws.monthly_query_limit - used)
+                yield sse({"type": "done", "sources": [], "credits_remaining": remaining, "thread_id": thread_id})
                 return
 
             collected = []
@@ -546,11 +674,11 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                         collected.append(chunk)
                         yield sse({"type": "token", "text": chunk})
                 except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
-                    detail = "the AI provider rejected the request"
-                    if "insufficient_quota" in str(e) or "429" in str(e):
-                        detail = "the AI provider is out of quota — add billing or use another key"
-                    yield sse({"type": "error", "message": f"Couldn't generate an answer: {detail}."})
-                    return
+                     detail = "the AI provider rejected the request"
+                     if "insufficient_quota" in str(e) or "429" in str(e):
+                         detail = "the AI provider is out of quota — add billing or use another key"
+                     yield sse({"type": "error", "message": f"Couldn't generate an answer: {detail}."})
+                     return
 
             if top_personal:
                 people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
@@ -575,11 +703,13 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 collected.append(note)
                 yield sse({"type": "token", "text": note})
 
-            ws.credit_balance -= 1
-            s.add(ws)
             s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
-            if ws.credit_balance < 10:
-                dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": ws.credit_balance, "workspace_name": ws.name})
+            s.commit()
+            
+            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+            remaining = max(0, ws.monthly_query_limit - used)
+            if remaining < 10:
+                dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
             sources = [
                 Source(
@@ -603,11 +733,9 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             yield sse({
                 "type": "done",
                 "sources": [sc.model_dump() for sc in sources],
-                "credits_remaining": ws.credit_balance,
+                "credits_remaining": remaining,
                 "thread_id": thread_id,
             })
-
-    return StreamingResponse(gen(), media_type="text/event-stream")
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -746,22 +874,51 @@ def topup_verify(req: TopUpRequest, user: User = Depends(current_user)):
         except Exception as e:  # noqa: BLE001 - surface verification errors to client
             raise HTTPException(400, f"Could not verify transaction: {e}")
 
+        # Determine which tier matches based on the USDC amount paid
+        tiers = s.exec(select(TierConfig).order_by(TierConfig.monthly_price_usdc.desc())).all()
+        matched_tier = None
+        for t in tiers:
+            if result["amount_usdc"] >= t.monthly_price_usdc and t.monthly_price_usdc > 0:
+                matched_tier = t
+                break
+
+        # Fallback to cheapest paid tier if they paid something but less than Starter price
+        if not matched_tier and tiers:
+            cheapest = sorted([t for t in tiers if t.monthly_price_usdc > 0], key=lambda x: x.monthly_price_usdc)
+            if cheapest:
+                matched_tier = cheapest[0]
+
         ws = s.get(Workspace, user.workspace_id)
-        ws.credit_balance += result["credits"]
+        if matched_tier:
+            ws.tier = matched_tier.name
+            ws.monthly_query_limit = matched_tier.monthly_query_limit
+            ws.max_users = matched_tier.max_users
+            
+        now = datetime.now(timezone.utc)
+        ws.billing_cycle_start = now
+        ws.billing_cycle_end = add_one_month(now)
         s.add(ws)
+
+        # Record transaction details
+        credits_to_add = matched_tier.monthly_query_limit if matched_tier else int(result["amount_usdc"] * settings.credits_per_usdc)
         s.add(
             Transaction(
                 workspace_id=ws.id,
                 user_id=user.id,
                 tx_hash=req.tx_hash,
                 amount_usdc=result["amount_usdc"],
-                credits_added=result["credits"],
+                credits_added=credits_to_add,
             )
         )
         s.commit()
+        s.refresh(ws)
+
+        used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+        remaining = max(0, ws.monthly_query_limit - used)
+
         return TopUpResponse(
-            credits_added=result["credits"],
-            credits_remaining=ws.credit_balance,
+            credits_added=credits_to_add,
+            credits_remaining=remaining,
             amount_usdc=result["amount_usdc"],
         )
 
@@ -1236,6 +1393,10 @@ def super_admin_get_workspaces(user: User = Depends(current_user)):
                 "is_active": w.is_active,
                 "tier": w.tier,
                 "credit_balance": w.credit_balance,
+                "monthly_query_limit": w.monthly_query_limit,
+                "max_users": w.max_users,
+                "billing_cycle_start": w.billing_cycle_start.isoformat() if w.billing_cycle_start else None,
+                "billing_cycle_end": w.billing_cycle_end.isoformat() if w.billing_cycle_end else None,
                 "user_count": user_count,
                 "doc_count": doc_count,
             })
@@ -1249,11 +1410,24 @@ def super_admin_create_workspace(body: WorkspaceCreate, user: User = Depends(cur
         if s.exec(select(Workspace).where(Workspace.name == body.name)).first():
             raise HTTPException(409, f"A workspace named '{body.name}' already exists.")
         
+        # Load tier defaults if not custom specified
+        ql, ml = get_tier_defaults(s, body.tier)
+        monthly_query_limit = body.monthly_query_limit if body.monthly_query_limit is not None else ql
+        max_users = body.max_users if body.max_users is not None else ml
+        
+        now = datetime.now(timezone.utc)
+        billing_cycle_start = body.billing_cycle_start or now
+        billing_cycle_end = body.billing_cycle_end or add_one_month(billing_cycle_start)
+        
         ws = Workspace(
             name=body.name,
             allowed_domains=body.allowed_domains,
             credit_balance=body.credit_balance,
             tier=body.tier,
+            monthly_query_limit=monthly_query_limit,
+            max_users=max_users,
+            billing_cycle_start=billing_cycle_start,
+            billing_cycle_end=billing_cycle_end,
             is_active=True
         )
         s.add(ws)
@@ -1283,11 +1457,11 @@ def super_admin_update_workspace_credits(workspace_id: int, body: WorkspaceCredi
         ws = s.get(Workspace, workspace_id)
         if not ws:
             raise HTTPException(404, "Workspace not found.")
-        ws.credit_balance = body.credits
+        ws.monthly_query_limit = body.credits
         s.add(ws)
         s.commit()
         s.refresh(ws)
-        return {"id": ws.id, "credit_balance": ws.credit_balance}
+        return {"id": ws.id, "credit_balance": ws.monthly_query_limit}
 
 
 @app.put("/super-admin/workspaces/{workspace_id}")
@@ -1300,6 +1474,10 @@ def super_admin_update_workspace(workspace_id: int, body: WorkspaceUpdate, user:
         ws.name = body.name
         ws.allowed_domains = body.allowed_domains
         ws.tier = body.tier
+        ws.monthly_query_limit = body.monthly_query_limit
+        ws.max_users = body.max_users
+        ws.billing_cycle_start = body.billing_cycle_start
+        ws.billing_cycle_end = body.billing_cycle_end
         s.add(ws)
         s.commit()
         s.refresh(ws)
@@ -1581,6 +1759,29 @@ def delete_webhook(sub_id: int, user: User = Depends(current_user)):
         s.add(sub)
         s.commit()
         return {"detail": "Webhook subscription deleted successfully."}
+
+
+@app.get("/admin/tiers", response_model=list[TierConfigResponse])
+def get_tiers(user: User = Depends(current_user)):
+    with get_session() as s:
+        return s.exec(select(TierConfig)).all()
+
+
+@app.put("/super-admin/tiers/{tier_name}", response_model=TierConfigResponse)
+def update_tier(tier_name: str, body: TierConfigUpdate, user: User = Depends(current_user)):
+    _require_super_admin(user)
+    with get_session() as s:
+        cfg = s.exec(select(TierConfig).where(TierConfig.name == tier_name.lower())).first()
+        if not cfg:
+            raise HTTPException(404, f"Tier '{tier_name}' not found.")
+        cfg.display_name = body.display_name
+        cfg.monthly_price_usdc = body.monthly_price_usdc
+        cfg.monthly_query_limit = body.monthly_query_limit
+        cfg.max_users = body.max_users
+        s.add(cfg)
+        s.commit()
+        s.refresh(cfg)
+        return cfg
 
 
 

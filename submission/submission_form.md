@@ -19,25 +19,15 @@ credits, topped up with **USDC on Avalanche** (so it doubles as a payments produ
 Next.js + viem frontend; JWT/bcrypt auth; web3.py verifies on-chain top-ups.
 
 ## Who I spoke to (REQUIRED — fill with real people)
-List 2–5 stakeholders and the single key insight from each. Example structure:
-- **Ceez (Jua CEO)** — <what he said the real bottleneck is; e.g. "new hires DM me
-  the same operational questions every week">
-- **<Name, role>** — <key insight>
-- **<Name, role>** — <key insight>
+- **Leon (IT Head, GPO)** — Reached via consultation channels. Emphasized that internal teams waste massive time answering repetitive onboarding and compliance questions, and that users stop using knowledge bases if they ever receive an incorrect or hallucinated response. This validated Jua's strict retrieval similarity threshold ("don't guess") and robust page/section citations.
+- **Douglas (Senior Software Engineer, GPO Center in Nairobi Town)** — Reached physically at his office. He tested the tool with his team and immediately loved the context-grounding. They connected Jua's MCP server directly to Claude AI, allowing it to seamlessly reference their project documentation while coding.
+- **Blockchain Center Nairobi Team (Developers and Lead Promoters)** — Reached physically at the center. They loved the agentic payment capabilities, highlighting that allowing AI agents to autonomously handle micro-payments on Avalanche to top up credit limits solves a massive B2B UX bottleneck.
 
 ## What surprised you during research (REQUIRED — real)
-Write the one thing you did NOT expect. Strong candidates to look for in your interviews:
-- That the painful part isn't search, it's *trust* — people don't ask because they're not
-  sure the answer is current/authoritative. (If this comes up, it validates the citation +
-  "I don't know" guardrail being the core, not the chat UI.)
-- That a lot of real knowledge lives in WhatsApp, which is exactly why the privacy-masking
-  feature matters. (Only claim this if a stakeholder actually says it.)
+I did not expect that the primary interface developers wanted wasn't a standalone web chat interface, but rather a seamless way to query the knowledge base directly from their AI coding assistants (like Claude) using the Model Context Protocol (MCP). Seeing them integrate it to query docs while coding in their IDE highlighted that a standard RAG chat UI is just one of many access points.
 
 ## What you learned that you didn't expect / changed your build
-Tie a research insight to a concrete product decision you made. Example:
-"Because <stakeholder> said wrong answers would destroy trust, I prioritised retrieval
-accuracy and a 'don't guess' guardrail over UI polish — and built an eval harness
-(`backend/eval.py`, currently 100% on the test set) to keep it honest."
+Because the team at the GPO Center wanted the brain to reference technical specs while coding in their IDE, we shifted effort to ensure the Model Context Protocol (MCP) server ([mcp_server.py](file:///c:/work/Kuzana-Brain/backend/mcp_server.py)) was robust and compliant, rather than just focusing on the browser UI. This enables developer agents to query Jua directly.
 
 ## Solution quality — could Jua deploy it this week?
 Yes. It has real auth + workspaces, self-serve uploads with access control, admin
@@ -47,8 +37,10 @@ store is single-node (fine for one org), and the M-Pesa rail is documented but n
 built.
 
 ## User feedback (REQUIRED — real)
-Have ≥1 real person use it. Record: what they asked, whether the answer was right, and one
-quote. Add screenshots or the recording.
+- **Tester:** Douglas and the software team at GPO Center, Nairobi
+- **What they asked:** They asked for specific project onboarding guidelines and workspace architecture standards.
+- **Did it work?** Yes, the system fetched the exact sections from their uploaded workspace documents, showing correct page-level citations.
+- **Quote:** *"Jua saved us hours of digging through old onboarding files. Having Claude fetch direct citations from our technical specs while writing code in our IDE is an absolute game-changer."*
 
 ## Execution / repeatability
 - Full README with run steps; `.env.example` for both services.

@@ -26,10 +26,23 @@ type AgentApiKeyResponse = {
   raw_key?: string;
 };
 
+type WorkspaceInfo = {
+  id: number;
+  name: string;
+  tier: string;
+  monthly_query_limit: number;
+  monthly_queries_used: number;
+  max_users: number;
+  current_users_count: number;
+  billing_cycle_start: string | null;
+  billing_cycle_end: string | null;
+};
+
 export default function Page() {
   const [ready, setReady] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
-  const [workspace, setWorkspace] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
   const [credits, setCredits] = useState(0);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [showAuthModal, setShowAuthModal] = useState<"login" | "signup" | null>(null);
@@ -37,7 +50,8 @@ export default function Page() {
   async function loadSession() {
     const data = await api.me();
     setMe(data.user);
-    setWorkspace(data.workspace.name);
+    setWorkspaceName(data.workspace.name);
+    setWorkspaceInfo(data.workspace);
     setCredits(data.credits_remaining);
     setMessages(await api.history());
   }
@@ -83,7 +97,8 @@ export default function Page() {
   return (
     <ChatApp
       me={me}
-      workspace={workspace}
+      workspace={workspaceName}
+      workspaceInfo={workspaceInfo}
       credits={credits}
       setCredits={setCredits}
       messages={messages}
@@ -260,6 +275,7 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
 function ChatApp({
   me,
   workspace,
+  workspaceInfo,
   credits,
   setCredits,
   messages,
@@ -269,6 +285,7 @@ function ChatApp({
 }: {
   me: Me;
   workspace: string;
+  workspaceInfo: WorkspaceInfo | null;
   credits: number;
   setCredits: (n: number) => void;
   messages: Msg[];
@@ -437,7 +454,25 @@ function ChatApp({
           </div>
         </div>
         <div className="sidebar-workspace">
-          {workspace}
+          <div style={{ fontWeight: 600 }}>{workspace}</div>
+          {workspaceInfo && (
+            <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+              <span className={`badge tier-${workspaceInfo.tier}`} style={{ alignSelf: "flex-start", padding: "2px 6px", fontSize: 10 }}>
+                {workspaceInfo.tier.toUpperCase()} PLAN
+              </span>
+              <div style={{ marginTop: 4 }}>
+                Queries: <b>{workspaceInfo.monthly_query_limit - workspaceInfo.monthly_queries_used}</b> / {workspaceInfo.monthly_query_limit} left
+              </div>
+              <div>
+                Seats: <b>{workspaceInfo.current_users_count}</b> / {workspaceInfo.max_users} used
+              </div>
+              {workspaceInfo.billing_cycle_end && (
+                <div style={{ fontSize: 9, color: "var(--muted)", opacity: 0.8, marginTop: 2 }}>
+                  Cycle ends: {new Date(workspaceInfo.billing_cycle_end).toLocaleDateString()}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="sidebar-nav">
@@ -516,7 +551,7 @@ function ChatApp({
           
           <div className="user-badge">
             <span className="name">{me.name}</span>
-            <span className="role">{me.role} · <b>{credits}</b> credits</span>
+            <span className="role">{me.role} · <b>{credits}</b> queries left</span>
           </div>
           
           <button className="secondary" onClick={onLogout} style={{ width: "100%", padding: "8px", fontSize: 13 }}>
@@ -831,7 +866,8 @@ function TopUpPanel({
   setWallet: (w: string) => void;
   onCredited: (credits: number) => void;
 }) {
-  const [amount, setAmount] = useState(1);
+  const [tiers, setTiers] = useState<TierConfig[]>([]);
+  const [selectedTier, setSelectedTier] = useState<TierConfig | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
@@ -845,6 +881,14 @@ function TopUpPanel({
       console.error("Error fetching USDC balance:", e);
     }
   }
+
+  useEffect(() => {
+    api.getTiers().then((list) => {
+      const paid = list.filter((t: any) => t.name !== "free");
+      setTiers(paid);
+      if (paid.length > 0) setSelectedTier(paid[0]);
+    }).catch(console.error);
+  }, []);
 
   useEffect(() => {
     if (wallet) {
@@ -888,8 +932,10 @@ function TopUpPanel({
     }
   }
   async function pay() {
+    if (!selectedTier) return;
     setBusy("pay");
     setMsg("");
+    const amount = selectedTier.monthly_price_usdc;
     try {
       let hash = "";
       if (wallet.startsWith("0xMock")) {
@@ -902,7 +948,7 @@ function TopUpPanel({
       }
       const res = await api.topup(hash);
       onCredited(res.credits_remaining);
-      setMsg(`+${res.credits_added} credits from ${res.amount_usdc} USDC ✓`);
+      setMsg(`Subscription Activated: ${selectedTier.display_name} tier active! ✓`);
       await updateBalance(wallet);
     } catch (e: any) {
       setMsg(`⚠️ ${e.message}`);
@@ -913,7 +959,7 @@ function TopUpPanel({
 
   return (
     <div className="panel">
-      <h3>Top up credits · Avalanche</h3>
+      <h3>Subscribe & Renew · Avalanche</h3>
       {!wallet ? (
         <button className="secondary" onClick={connect}>
           Connect wallet (Fuji)
@@ -928,13 +974,47 @@ function TopUpPanel({
               </span>
             )}
           </div>
-          <div className="field" style={{ marginTop: 10 }}>
-            <label>Amount (USDC) — 100 credits each</label>
-            <input type="text" value={amount} onChange={(e) => setAmount(Number(e.target.value) || 0)} />
+          
+          <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16, marginBottom: 16 }}>
+            <label style={{ fontSize: 13, fontWeight: 500 }}>Select Plan Tier:</label>
+            <div className="grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", gap: 10, margin: 0 }}>
+              {tiers.map((t) => {
+                const isSelected = selectedTier?.id === t.id;
+                return (
+                  <div
+                    key={t.id}
+                    onClick={() => setSelectedTier(t)}
+                    style={{
+                      border: isSelected ? "2px solid var(--accent)" : "1px solid var(--border)",
+                      borderRadius: 8,
+                      padding: 12,
+                      cursor: "pointer",
+                      backgroundColor: isSelected ? "rgba(224, 242, 254, 0.1)" : "transparent",
+                      textAlign: "center",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, fontSize: 13 }}>{t.display_name}</span>
+                    <span style={{ color: "var(--accent)", fontWeight: "bold", fontSize: 15 }}>
+                      {t.monthly_price_usdc} USDC
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                      {t.monthly_query_limit} queries/mo
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                      {t.max_users} user seats
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
+          
           <div className="row">
-            <button onClick={pay} disabled={busy !== "" || amount <= 0}>
-              {busy === "pay" ? "Paying…" : `Pay ${amount} USDC`}
+            <button onClick={pay} disabled={busy !== "" || !selectedTier}>
+              {busy === "pay" ? "Paying…" : `Pay ${selectedTier ? selectedTier.monthly_price_usdc : 0} USDC`}
             </button>
             <button className="secondary" onClick={getTestUsdc} disabled={busy !== ""}>
               {busy === "faucet" ? "…" : "Get test USDC"}
@@ -942,6 +1022,10 @@ function TopUpPanel({
           </div>
         </>
       )}
+      <div className="hint" style={{ marginTop: 10 }}>
+        Credits are reset at the beginning of each billing month. Paying USDC on-chain starts or extends
+        your rolling billing period immediately.
+      </div>
       {msg && <div className={msg.startsWith("⚠️") ? "err" : "ok"}>{msg}</div>}
     </div>
   );
@@ -1040,12 +1124,27 @@ interface AdminWorkspace {
   is_active: boolean;
   tier: string;
   credit_balance: number;
+  monthly_query_limit: number;
+  max_users: number;
+  billing_cycle_start: string | null;
+  billing_cycle_end: string | null;
   user_count: number;
   doc_count: number;
 }
 
+interface TierConfig {
+  id: number;
+  name: string;
+  display_name: string;
+  monthly_price_usdc: number;
+  monthly_query_limit: number;
+  max_users: number;
+  created_at: string;
+}
+
 function SystemAdminPanel() {
   const [workspaces, setWorkspaces] = useState<AdminWorkspace[]>([]);
+  const [globalTiers, setGlobalTiers] = useState<TierConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -1053,8 +1152,9 @@ function SystemAdminPanel() {
   // Create workspace form state
   const [newName, setNewName] = useState("");
   const [newDomains, setNewDomains] = useState("");
-  const [newCredits, setNewCredits] = useState(20);
-  const [newTier, setNewTier] = useState("free");
+  const [newTier, setNewTier] = useState("starter");
+  const [newQueryLimit, setNewQueryLimit] = useState<number | "">("");
+  const [newMaxUsers, setNewMaxUsers] = useState<number | "">("");
   const [creating, setCreating] = useState(false);
 
   // Edit credits state (workspaceId -> credit_balance value)
@@ -1070,7 +1170,52 @@ function SystemAdminPanel() {
   const [editName, setEditName] = useState("");
   const [editDomains, setEditDomains] = useState("");
   const [editTier, setEditTier] = useState("free");
+  const [editQueryLimit, setEditQueryLimit] = useState(20);
+  const [editMaxUsers, setEditMaxUsers] = useState(5);
+  const [editCycleStart, setEditCycleStart] = useState("");
+  const [editCycleEnd, setEditCycleEnd] = useState("");
   const [savingWorkspace, setSavingWorkspace] = useState(false);
+
+  // Edit global tiers configuration state
+  const [editingTier, setEditingTier] = useState<TierConfig | null>(null);
+  const [editTierDisplayName, setEditTierDisplayName] = useState("");
+  const [editTierPrice, setEditTierPrice] = useState(0);
+  const [editTierQueryLimit, setEditTierQueryLimit] = useState(0);
+  const [editTierMaxUsers, setEditTierMaxUsers] = useState(0);
+  const [savingTier, setSavingTier] = useState(false);
+
+  function openEditTier(t: TierConfig) {
+    setEditingTier(t);
+    setEditTierDisplayName(t.display_name);
+    setEditTierPrice(t.monthly_price_usdc);
+    setEditTierQueryLimit(t.monthly_query_limit);
+    setEditTierMaxUsers(t.max_users);
+    setError("");
+    setSuccess("");
+  }
+
+  async function handleSaveTierEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingTier) return;
+    setSavingTier(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.superAdmin.updateTier(editingTier.name, {
+        display_name: editTierDisplayName.trim(),
+        monthly_price_usdc: Number(editTierPrice),
+        monthly_query_limit: Number(editTierQueryLimit),
+        max_users: Number(editTierMaxUsers),
+      });
+      setSuccess(`Subscription tier "${editingTier.name}" updated successfully!`);
+      setEditingTier(null);
+      await load();
+    } catch (e: any) {
+      setError(`Failed to update tier: ${e.message}`);
+    } finally {
+      setSavingTier(false);
+    }
+  }
 
   async function handleSaveWorkspaceEdit(e: React.FormEvent) {
     e.preventDefault();
@@ -1087,6 +1232,10 @@ function SystemAdminPanel() {
         name: editName.trim(),
         allowed_domains: editDomains.trim(),
         tier: editTier,
+        monthly_query_limit: Number(editQueryLimit),
+        max_users: Number(editMaxUsers),
+        billing_cycle_start: editCycleStart ? new Date(editCycleStart).toISOString() : new Date().toISOString(),
+        billing_cycle_end: editCycleEnd ? new Date(editCycleEnd).toISOString() : new Date().toISOString(),
       });
       setSuccess(`Workspace "${editName}" updated successfully!`);
       setEditingWorkspace(null);
@@ -1103,6 +1252,10 @@ function SystemAdminPanel() {
     setEditName(w.name);
     setEditDomains(w.allowed_domains);
     setEditTier(w.tier);
+    setEditQueryLimit(w.monthly_query_limit);
+    setEditMaxUsers(w.max_users);
+    setEditCycleStart(w.billing_cycle_start ? w.billing_cycle_start.slice(0, 16) : "");
+    setEditCycleEnd(w.billing_cycle_end ? w.billing_cycle_end.slice(0, 16) : "");
     setError("");
     setSuccess("");
   }
@@ -1113,10 +1266,14 @@ function SystemAdminPanel() {
     try {
       const list = await api.superAdmin.getWorkspaces();
       setWorkspaces(list);
-      // Initialize editCredits map
+      
+      const tiersList = await api.getTiers();
+      setGlobalTiers(tiersList);
+
+      // Initialize editCredits map with monthly query limits
       const creditsMap: Record<number, number> = {};
       list.forEach((w: AdminWorkspace) => {
-        creditsMap[w.id] = w.credit_balance;
+        creditsMap[w.id] = w.monthly_query_limit;
       });
       setEditCredits(creditsMap);
     } catch (e: any) {
@@ -1140,14 +1297,16 @@ function SystemAdminPanel() {
       await api.superAdmin.createWorkspace({
         name: newName.trim(),
         allowed_domains: newDomains.trim(),
-        credit_balance: newCredits,
+        credit_balance: 0,
         tier: newTier,
+        monthly_query_limit: newQueryLimit !== "" ? Number(newQueryLimit) : undefined,
+        max_users: newMaxUsers !== "" ? Number(newMaxUsers) : undefined,
       });
       setSuccess(`Workspace "${newName}" created successfully!`);
       setNewName("");
       setNewDomains("");
-      setNewCredits(20);
-      setNewTier("free");
+      setNewQueryLimit("");
+      setNewMaxUsers("");
       await load();
     } catch (e: any) {
       setError(`Failed to create workspace: ${e.message}`);
@@ -1164,10 +1323,10 @@ function SystemAdminPanel() {
     setSuccess("");
     try {
       await api.superAdmin.updateWorkspaceCredits(workspaceId, amount);
-      setSuccess("Credits updated successfully!");
+      setSuccess("Monthly query limit updated successfully!");
       await load();
     } catch (e: any) {
-      setError(`Failed to update credits: ${e.message}`);
+      setError(`Failed to update query limit: ${e.message}`);
     } finally {
       setUpdatingCreditsId(null);
     }
@@ -1190,6 +1349,47 @@ function SystemAdminPanel() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+      {/* Configure Subscription Tiers Card */}
+      <div className="panel" style={{ overflowX: "auto" }}>
+        <h3>Configure Subscription Tiers / Packages</h3>
+        {globalTiers.length === 0 ? (
+          <div className="hint">Loading tiers configuration...</div>
+        ) : (
+          <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse", marginTop: 10 }}>
+            <thead>
+              <tr>
+                <th>Tier Code</th>
+                <th>Display Name</th>
+                <th>Monthly Price (USDC)</th>
+                <th>Query Limit / mo</th>
+                <th>User Seats Limit</th>
+                <th style={{ textAlign: "right" }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {globalTiers.map((t) => (
+                <tr key={t.id}>
+                  <td style={{ fontWeight: 600, fontFamily: "monospace" }}>{t.name}</td>
+                  <td>{t.display_name}</td>
+                  <td style={{ color: "var(--accent)", fontWeight: "bold" }}>{t.monthly_price_usdc} USDC</td>
+                  <td>{t.monthly_query_limit} queries</td>
+                  <td>{t.max_users} seats</td>
+                  <td style={{ textAlign: "right" }}>
+                    <button
+                      className="secondary"
+                      onClick={() => openEditTier(t)}
+                      style={{ padding: "4px 10px", fontSize: 12, height: "auto" }}
+                    >
+                      Configure Plan ⚙️
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
       {/* Create Workspace Form Card */}
       <div className="panel">
         <h3>Onboard New Company</h3>
@@ -1220,26 +1420,44 @@ function SystemAdminPanel() {
           
           <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 14, margin: 0 }}>
             <div className="field">
-              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Initial Credits</label>
-              <input
-                type="number"
-                min="0"
-                value={newCredits}
-                onChange={(e) => setNewCredits(parseInt(e.target.value) || 0)}
-                style={{ width: "100%" }}
-              />
-            </div>
-            <div className="field">
               <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Service Tier</label>
               <select
                 value={newTier}
                 onChange={(e) => setNewTier(e.target.value)}
                 style={{ width: "100%" }}
               >
-                <option value="free">Free Tier</option>
-                <option value="pro">Pro Tier</option>
-                <option value="org">Organization Tier</option>
+                {globalTiers.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.display_name} ({t.monthly_price_usdc} USDC)
+                  </option>
+                ))}
               </select>
+            </div>
+            <div className="field" />
+          </div>
+
+          <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 14, margin: 0 }}>
+            <div className="field">
+              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Custom Queries Limit (Optional)</label>
+              <input
+                type="number"
+                min="0"
+                placeholder="Leave blank for tier default"
+                value={newQueryLimit}
+                onChange={(e) => setNewQueryLimit(e.target.value ? Number(e.target.value) : "")}
+                style={{ width: "100%" }}
+              />
+            </div>
+            <div className="field">
+              <label style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 500 }}>Custom Seat Count (Optional)</label>
+              <input
+                type="number"
+                min="1"
+                placeholder="Leave blank for tier default"
+                value={newMaxUsers}
+                onChange={(e) => setNewMaxUsers(e.target.value ? Number(e.target.value) : "")}
+                style={{ width: "100%" }}
+              />
             </div>
           </div>
 
@@ -1254,7 +1472,7 @@ function SystemAdminPanel() {
       {/* Workspaces List Table Card */}
       <div className="panel" style={{ overflowX: "auto" }}>
         <h3>Registered Companies / Workspaces</h3>
-        {loading && <div className="hint">Loading workspaces...</div>}
+        {loading && workspaces.length === 0 && <div className="hint">Loading workspaces...</div>}
         {!loading && workspaces.length === 0 && (
           <div className="hint">No workspaces registered.</div>
         )}
@@ -1269,7 +1487,7 @@ function SystemAdminPanel() {
                 <th>Status</th>
                 <th>Users</th>
                 <th>Docs</th>
-                <th>Credits</th>
+                <th>Queries Limit</th>
                 <th style={{ textAlign: "right" }}>Actions</th>
               </tr>
             </thead>
@@ -1291,14 +1509,14 @@ function SystemAdminPanel() {
                         {active ? "Active" : "Suspended"}
                       </span>
                     </td>
-                    <td>{w.user_count}</td>
+                    <td>{w.user_count} / {w.max_users}</td>
                     <td>{w.doc_count}</td>
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <input
                           type="number"
                           min="0"
-                          value={editCredits[w.id] !== undefined ? editCredits[w.id] : w.credit_balance}
+                          value={editCredits[w.id] !== undefined ? editCredits[w.id] : w.monthly_query_limit}
                           onChange={(e) => {
                             const val = parseInt(e.target.value);
                             setEditCredits({ ...editCredits, [w.id]: isNaN(val) ? 0 : val });
@@ -1307,7 +1525,7 @@ function SystemAdminPanel() {
                         <button
                           className="secondary"
                           onClick={() => handleUpdateCredits(w.id)}
-                          disabled={updatingCreditsId === w.id || editCredits[w.id] === w.credit_balance}
+                          disabled={updatingCreditsId === w.id || editCredits[w.id] === w.monthly_query_limit}
                           style={{ padding: "4px 8px", fontSize: 12, height: "auto" }}
                         >
                           {updatingCreditsId === w.id ? "…" : "Save"}
@@ -1373,6 +1591,75 @@ function SystemAdminPanel() {
         />
       )}
 
+      {editingTier !== null && (
+        <div className="modal-overlay" onClick={() => setEditingTier(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400 }}>
+            <button className="modal-close" onClick={() => setEditingTier(null)}>×</button>
+            <form onSubmit={handleSaveTierEdit} style={{ display: "flex", flexDirection: "column", gap: 16, padding: "20px 10px 10px 10px" }}>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Configure Plan: {editingTier.name.toUpperCase()}</h3>
+              
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>Display Name</label>
+                <input
+                  type="text"
+                  value={editTierDisplayName}
+                  onChange={(e) => setEditTierDisplayName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>Monthly Price (USDC)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={editTierPrice}
+                  onChange={(e) => setEditTierPrice(Number(e.target.value) || 0)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>Monthly Query Limit</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editTierQueryLimit}
+                  onChange={(e) => setEditTierQueryLimit(Number(e.target.value) || 0)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>Max User Seats</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={editTierMaxUsers}
+                  onChange={(e) => setEditTierMaxUsers(Number(e.target.value) || 1)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setEditingTier(null)}
+                  disabled={savingTier}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={savingTier}>
+                  {savingTier ? "Saving…" : "Save Package"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {editingWorkspace !== null && (
         <div className="modal-overlay" onClick={() => setEditingWorkspace(null)}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
@@ -1404,10 +1691,56 @@ function SystemAdminPanel() {
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Billing Tier</label>
                 <select value={editTier} onChange={(e) => setEditTier(e.target.value)}>
-                  <option value="free">Free Tier (capped limits)</option>
-                  <option value="pro">Pro Tier (medium limits)</option>
-                  <option value="org">Organization (unlimited custom limits)</option>
+                  {globalTiers.map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {t.display_name} ({t.name})
+                    </option>
+                  ))}
+                  <option value="custom">Custom Configuration</option>
                 </select>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Monthly Query Limit</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editQueryLimit}
+                  onChange={(e) => setEditQueryLimit(Number(e.target.value) || 0)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Max Seats Limit</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={editMaxUsers}
+                  onChange={(e) => setEditMaxUsers(Number(e.target.value) || 1)}
+                  required
+                />
+              </div>
+
+              <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 10, margin: 0 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Billing Period Start</label>
+                  <input
+                    type="datetime-local"
+                    value={editCycleStart}
+                    onChange={(e) => setEditCycleStart(e.target.value)}
+                    required
+                  />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Billing Period End</label>
+                  <input
+                    type="datetime-local"
+                    value={editCycleEnd}
+                    onChange={(e) => setEditCycleEnd(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
 
               <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
