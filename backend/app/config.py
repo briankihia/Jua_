@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     pii_min_similarity: float = 0.18
 
     db_url: str = "sqlite:///jua.db"
+    redis_url: str = "redis://localhost:6379"
     chroma_dir: str = "./chroma_store"
 
     # Auth (change jwt_secret in production)

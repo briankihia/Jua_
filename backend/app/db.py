@@ -2,13 +2,34 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from sqlalchemy import text
 
 from .config import settings
-from .models import User, Workspace
+from .models import (
+    User,
+    Workspace,
+    Document,
+    Transaction,
+    Usage,
+    ChatMessage,
+    VectorStoreState,
+    DocumentLink,
+    AgentApiKey,
+    WebhookSubscription,
+    TierConfig,
+    DocumentChunk,
+)
 
 connect_args = {}
+engine_kwargs = {}
 if settings.db_url.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
+else:
+    engine_kwargs = {
+        "pool_size": 20,
+        "max_overflow": 10,
+        "pool_recycle": 3600,
+        "pool_pre_ping": True
+    }
 
-engine = create_engine(settings.db_url, connect_args=connect_args)
+engine = create_engine(settings.db_url, connect_args=connect_args, **engine_kwargs)
 
 
 def init_db() -> None:

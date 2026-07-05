@@ -2,7 +2,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field, SQLModel, Column
+from pgvector.sqlalchemy import Vector
+
 
 
 def _now() -> datetime:
@@ -133,5 +135,15 @@ class TierConfig(SQLModel, table=True):
     monthly_query_limit: int
     max_users: int
     created_at: datetime = Field(default_factory=_now)
+
+
+class DocumentChunk(SQLModel, table=True):
+    __tablename__ = "document_chunk"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    doc_id: int = Field(foreign_key="document.id", ondelete="CASCADE")
+    workspace_id: int
+    text: str
+    loc: str = ""
+    embedding: list[float] = Field(sa_column=Column(Vector(256)))
 
 

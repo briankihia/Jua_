@@ -15,17 +15,9 @@ import numpy as np
 from model2vec import StaticModel
 
 from .config import settings
-from .vectorstore import VectorStore
+from .models import Document, DocumentChunk
 
 _model: StaticModel | None = None
-_store: VectorStore | None = None
-
-
-def get_vector_store() -> VectorStore:
-    global _store
-    if _store is None:
-        _store = VectorStore(settings.chroma_dir)
-    return _store
 
 
 def _embedder() -> StaticModel:
@@ -223,12 +215,11 @@ def index_document(
             segments = [{"loc": "", "text": text or ""}]
 
         print(f"[RAG.INDEX] Processing {len(segments)} segments...")
-        ids, docs, augmented_docs, metas = [], [], [], []
+        docs, augmented_docs, metas = [], [], []
         n = 0
         for seg in segments:
             seg_chunks = _chunk_text(seg["text"])
             for chunk in seg_chunks:
-                ids.append(f"{doc_id}:{n}")
                 docs.append(chunk)
                 
                 # Construct augmented text to generate rich embeddings
@@ -238,26 +229,32 @@ def index_document(
                 
                 metas.append(
                     {
-                        "doc_id": doc_id,
-                        "workspace_id": workspace_id,
-                        "uploader_id": uploader_id,
-                        "source": source,
                         "loc": seg["loc"],
-                        "visibility": visibility,
-                        "is_personal": is_personal,
-                        "chunk_index": n,
                     }
                 )
                 n += 1
         
         if not docs:
-            print(f"[RAG.INDEX] No chunks generated for doc_id={doc_id}. Skipping VectorStore.add.")
+            print(f"[RAG.INDEX] No chunks generated for doc_id={doc_id}. Skipping database insert.")
             return 0
             
-        print(f"[RAG.INDEX] Ready to embed {len(docs)} chunks using augmented text to vector store for doc_id={doc_id}.")
+        print(f"[RAG.INDEX] Ready to embed {len(docs)} chunks using augmented text to pgvector for doc_id={doc_id}.")
         embeddings = embed(augmented_docs)
-        get_vector_store().add(ids, docs, metas, embeddings)
-        print(f"[RAG.INDEX] Successfully indexed doc_id={doc_id} with {n} chunks.")
+        
+        from .db import get_session
+        with get_session() as session:
+            for i, chunk in enumerate(docs):
+                db_chunk = DocumentChunk(
+                    doc_id=doc_id,
+                    workspace_id=workspace_id,
+                    text=chunk,
+                    loc=metas[i]["loc"],
+                    embedding=embeddings[i].tolist()  # pgvector expects python list of floats
+                )
+                session.add(db_chunk)
+            session.commit()
+            
+        print(f"[RAG.INDEX] Successfully indexed doc_id={doc_id} with {n} chunks in Postgres.")
         return n
     except Exception as e:
         print(f"[RAG.INDEX] ERROR indexing doc_id={doc_id}: {e}")
@@ -267,9 +264,15 @@ def index_document(
 
 
 def delete_document(doc_id: int) -> None:
-    print(f"[RAG.DELETE] Deleting document ID {doc_id} from vector store...")
+    print(f"[RAG.DELETE] Deleting document ID {doc_id} from postgres...")
+    from .db import get_session
+    from sqlmodel import select
     try:
-        get_vector_store().delete_where(lambda m: m["doc_id"] == doc_id)
+        with get_session() as session:
+            chunks = session.exec(select(DocumentChunk).where(DocumentChunk.doc_id == doc_id)).all()
+            for chunk in chunks:
+                session.delete(chunk)
+            session.commit()
         print(f"[RAG.DELETE] Document ID {doc_id} deleted successfully.")
     except Exception as e:
         print(f"[RAG.DELETE] ERROR deleting document ID {doc_id}: {e}")
@@ -279,18 +282,8 @@ def delete_document(doc_id: int) -> None:
 
 
 def update_visibility(doc_id: int, visibility: str) -> None:
-    print(f"[RAG.VISIBILITY] Updating visibility of doc_id={doc_id} to '{visibility}'...")
-    try:
-        get_vector_store().update_where(
-            lambda m: m["doc_id"] == doc_id,
-            lambda m: m.__setitem__("visibility", visibility),
-        )
-        print(f"[RAG.VISIBILITY] Visibility updated successfully for doc_id={doc_id}.")
-    except Exception as e:
-        print(f"[RAG.VISIBILITY] ERROR updating visibility for doc_id={doc_id}: {e}")
-        import traceback
-        traceback.print_exc()
-        raise e
+    # No-op because visibility is read directly from Document table via SQL joins in retrieve()
+    pass
 
 
 # --------------------------------------------------------------- retrieval ---
@@ -306,40 +299,62 @@ def retrieve(
     floor = settings.min_similarity if min_similarity is None else min_similarity
     print(f"[RAG.RETRIEVE] Query: '{question}', workspace_id={workspace_id}, user_id={user_id}, non_private={non_private_visibilities}, min_similarity_floor={floor}")
 
-    def allowed(m: dict) -> bool:
-        if m["workspace_id"] != workspace_id:
-            return False
-        if m["visibility"] in non_private_visibilities:
-            return True
-        return m["visibility"] == "private" and m["uploader_id"] == user_id
-
     try:
-        q_emb = embed([question])[0]
-        hits = get_vector_store().query(q_emb, allowed, k=k)
-        print(f"[RAG.RETRIEVE] Vector store returned {len(hits)} raw hits.")
-        for h in hits:
-            h["similarity"] = 1.0 - h["distance"]
-            print(f"[RAG.RETRIEVE] Raw Hit: doc_id={h['meta'].get('doc_id')}, source={h['meta'].get('source')}, similarity={h['similarity']:.4f}")
-        
-        filtered_hits = [h for h in hits if h["similarity"] >= floor]
-        print(f"[RAG.RETRIEVE] Filtered hits (similarity >= {floor}): {len(filtered_hits)}")
-    except Exception as e:
-        print(f"[RAG.RETRIEVE] ERROR during retrieval query: {e}")
-        import traceback
-        traceback.print_exc()
-        raise e
+        from .db import get_session
+        from sqlmodel import select, or_, and_
+        from .models import Document, DocumentLink
 
-    # Graph RAG enhancement
-    hit_doc_ids = list(set(h["meta"]["doc_id"] for h in filtered_hits))
-    linked_doc_ids = set()
-    if hit_doc_ids:
-        print(f"[RAG.RETRIEVE] Found hit document IDs: {hit_doc_ids}. Checking Graph RAG links...")
-        try:
-            from .db import engine
-            from .models import DocumentLink
-            from sqlmodel import Session, select, or_
+        q_emb = embed([question])[0]
+        q_list = q_emb.tolist()
+        distance_expr = DocumentChunk.embedding.cosine_distance(q_list)
+
+        with get_session() as session:
+            # Query DocumentChunk joining with Document to check visibility/access controls
+            query_stmt = (
+                select(DocumentChunk, Document, distance_expr.label("distance"))
+                .join(Document, DocumentChunk.doc_id == Document.id)
+                .where(Document.workspace_id == workspace_id)
+                .where(
+                    or_(
+                        Document.visibility.in_(non_private_visibilities),
+                        and_(
+                            Document.visibility == "private",
+                            Document.uploader_id == user_id
+                        )
+                    )
+                )
+                .order_by("distance")
+                .limit(k)
+            )
             
-            with Session(engine) as session:
+            results = session.exec(query_stmt).all()
+            print(f"[RAG.RETRIEVE] Postgres returned {len(results)} raw hits.")
+            
+            filtered_hits = []
+            for chunk, doc, dist in results:
+                similarity = 1.0 - dist
+                print(f"[RAG.RETRIEVE] Raw Hit: doc_id={doc.id}, source={doc.source}, similarity={similarity:.4f}")
+                if similarity >= floor:
+                    filtered_hits.append({
+                        "text": chunk.text,
+                        "similarity": similarity,
+                        "meta": {
+                            "doc_id": chunk.doc_id,
+                            "workspace_id": doc.workspace_id,
+                            "uploader_id": doc.uploader_id,
+                            "source": doc.source,
+                            "loc": chunk.loc,
+                            "visibility": doc.visibility,
+                        }
+                    })
+            
+            print(f"[RAG.RETRIEVE] Filtered hits (similarity >= {floor}): {len(filtered_hits)}")
+
+            # Graph RAG enhancement
+            hit_doc_ids = list(set(h["meta"]["doc_id"] for h in filtered_hits))
+            linked_doc_ids = set()
+            if hit_doc_ids:
+                print(f"[RAG.RETRIEVE] Found hit document IDs: {hit_doc_ids}. Checking Graph RAG links...")
                 links = session.exec(
                     select(DocumentLink)
                     .where(DocumentLink.workspace_id == workspace_id)
@@ -357,25 +372,50 @@ def retrieve(
                     if l.target_doc_id not in hit_doc_ids:
                         linked_doc_ids.add(l.target_doc_id)
                 print(f"[RAG.RETRIEVE] Linked doc IDs to retrieve context for: {list(linked_doc_ids)}")
-        except Exception as e:
-            print(f"[RAG.RETRIEVE] Error fetching linked docs for Graph RAG: {e}")
 
-    if linked_doc_ids:
-        def allowed_linked(m: dict) -> bool:
-            return m["doc_id"] in linked_doc_ids and allowed(m)
+            if linked_doc_ids:
+                linked_query = (
+                    select(DocumentChunk, Document, distance_expr.label("distance"))
+                    .join(Document, DocumentChunk.doc_id == Document.id)
+                    .where(Document.workspace_id == workspace_id)
+                    .where(Document.id.in_(list(linked_doc_ids)))
+                    .where(
+                        or_(
+                            Document.visibility.in_(non_private_visibilities),
+                            and_(
+                                Document.visibility == "private",
+                                Document.uploader_id == user_id
+                            )
+                        )
+                    )
+                    .order_by("distance")
+                    .limit(2)
+                )
+                linked_results = session.exec(linked_query).all()
+                print(f"[RAG.RETRIEVE] Graph RAG retrieved {len(linked_results)} linked hits.")
+                for chunk, doc, dist in linked_results:
+                    similarity = 1.0 - dist
+                    print(f"[RAG.RETRIEVE] Linked Hit: doc_id={doc.id}, source={doc.source}, similarity={similarity:.4f}")
+                    # Prevent adding duplicates
+                    if similarity >= floor and not any(h["text"] == chunk.text for h in filtered_hits):
+                        print(f"[RAG.RETRIEVE] Adding linked chunk from {doc.source} to hits.")
+                        filtered_hits.append({
+                            "text": chunk.text,
+                            "similarity": similarity,
+                            "meta": {
+                                "doc_id": chunk.doc_id,
+                                "workspace_id": doc.workspace_id,
+                                "uploader_id": doc.uploader_id,
+                                "source": doc.source,
+                                "loc": chunk.loc,
+                                "visibility": doc.visibility,
+                                "is_linked_context": True
+                            }
+                        })
             
-        try:
-            linked_hits = get_vector_store().query(q_emb, allowed_linked, k=2)
-            print(f"[RAG.RETRIEVE] Graph RAG retrieved {len(linked_hits)} linked hits.")
-            for lh in linked_hits:
-                lh["similarity"] = 1.0 - lh["distance"]
-                lh["meta"]["is_linked_context"] = True
-                print(f"[RAG.RETRIEVE] Linked Hit: doc_id={lh['meta'].get('doc_id')}, source={lh['meta'].get('source')}, similarity={lh['similarity']:.4f}")
-                # Prevent adding duplicates
-                if lh["similarity"] >= floor and not any(h["text"] == lh["text"] for h in filtered_hits):
-                    print(f"[RAG.RETRIEVE] Adding linked chunk from {lh['meta'].get('source')} to hits.")
-                    filtered_hits.append(lh)
-        except Exception as e:
-            print(f"[RAG.RETRIEVE] Error querying linked docs: {e}")
-
-    return filtered_hits
+            return filtered_hits
+    except Exception as e:
+        print(f"[RAG.RETRIEVE] ERROR during retrieval query: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e

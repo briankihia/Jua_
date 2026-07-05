@@ -14,3 +14,6 @@ pyjwt==2.10.1
 pydantic-settings==2.7.1
 python-dotenv==1.0.1
 psycopg2-binary==2.9.12
+pgvector==0.3.6
+celery==5.4.0
+redis==5.2.1
