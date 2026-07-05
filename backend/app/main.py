@@ -4,10 +4,11 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
 from sqlmodel import select
 
 from . import rag
+from .tasks import process_ingestion_task
 from .auth import (
     allowed_visibilities,
     create_token,
@@ -131,6 +132,29 @@ def get_tier_defaults(session, tier: str) -> tuple[int, int]:
         return 10000, 75
     else:
         return 20, 5
+
+
+import redis
+
+_cache_client = None
+
+def get_cache():
+    global _cache_client
+    if _cache_client is None:
+        try:
+            _cache_client = redis.Redis.from_url(settings.redis_url, socket_timeout=2.0)
+        except Exception as e:
+            print(f"[CACHE] Error connecting to Redis: {e}")
+    return _cache_client
+
+def invalidate_cache(user_id: int):
+    r = get_cache()
+    if r:
+        try:
+            r.delete(f"user:{user_id}:me")
+            print(f"[CACHE] Invalidated /me cache for user_id={user_id}")
+        except Exception as e:
+            print(f"[CACHE] Error invalidating cache: {e}")
 
 
 def _seed_tiers() -> None:
@@ -344,13 +368,24 @@ def login(req: LoginRequest):
 
 @app.get("/me")
 def me(user: User = Depends(current_user)):
+    cache_key = f"user:{user.id}:me"
+    r = get_cache()
+    if r:
+        try:
+            cached = r.get(cache_key)
+            if cached:
+                print(f"[CACHE] Serving /me from Redis cache for user_id={user.id}")
+                return json.loads(cached.decode("utf-8"))
+        except Exception as e:
+            print(f"[CACHE] Error reading from cache: {e}")
+            
     with get_session() as s:
         ws = s.get(Workspace, user.workspace_id)
         check_and_rollover_billing_cycle(ws, s)
         used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
         remaining = max(0, ws.monthly_query_limit - used)
         current_users_count = len(s.exec(select(User).where(User.workspace_id == ws.id)).all())
-        return {
+        payload = {
             "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email, "workspace_id": user.workspace_id},
             "workspace": {
                 "id": ws.id, 
@@ -365,6 +400,15 @@ def me(user: User = Depends(current_user)):
             },
             "credits_remaining": remaining,
         }
+        
+        if r:
+            try:
+                # Cache for 60 seconds (short duration because usage changes on queries)
+                r.setex(cache_key, 60, json.dumps(payload))
+            except Exception as e:
+                print(f"[CACHE] Error writing to cache: {e}")
+                
+        return payload
 
 
 @app.get("/demo/users")
@@ -479,26 +523,26 @@ async def ingest(
         s.commit()
         s.refresh(doc)
 
-        n = rag.index_document(
-            doc_id=doc.id,
-            workspace_id=user.workspace_id,
-            uploader_id=user.id,
-            source=file.filename,
-            visibility=visibility,
-            is_personal=is_personal,
-            raw=raw,
-            filename=file.filename,
+        process_ingestion_task.delay(
+            doc.id,
+            user.workspace_id,
+            user.id,
+            file.filename,
+            visibility,
+            is_personal,
+            raw.hex()
         )
-        doc.n_chunks = n
-        s.add(doc)
-        s.commit()
         
-        resolve_all_workspace_links(s, user.workspace_id)
-        
-        return {
-            "document_id": doc.id, "chunks": n, "visibility": visibility,
-            "is_personal": is_personal, "participants": participants,
-        }
+        return JSONResponse(
+            status_code=202,
+            content={
+                "document_id": doc.id,
+                "status": "processing",
+                "visibility": visibility,
+                "is_personal": is_personal,
+                "participants": participants,
+            }
+        )
 
 
 # ------------------------------------------------------------------- query ---
@@ -578,6 +622,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         # Record usage and check limits
         s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
         s.commit()
+        invalidate_cache(user.id)
         
         used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
         remaining = max(0, ws.monthly_query_limit - used)
@@ -705,6 +750,7 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
 
             s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
             s.commit()
+            invalidate_cache(user.id)
             
             used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
             remaining = max(0, ws.monthly_query_limit - used)
