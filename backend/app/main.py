@@ -55,6 +55,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from . import syncengine_sdk
+from .config import settings
+syncengine_sdk.init(app, token=settings.syncengine_monitor_token)
+
 from .mcp_router import router as mcp_router
 app.include_router(mcp_router, prefix="/mcp", tags=["mcp"])
 
