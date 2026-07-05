@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     # Auth (change jwt_secret in production)
     jwt_secret: str = "dev-secret-change-me"
     sync_token: str = "kz_sync_dev_token"
+    syncengine_monitor_token: str = "dare_prod_secret_2024"
     jwt_expire_hours: int = 168
     demo_password: str = "demo1234"
 
