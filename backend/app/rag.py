@@ -223,13 +223,19 @@ def index_document(
             segments = [{"loc": "", "text": text or ""}]
 
         print(f"[RAG.INDEX] Processing {len(segments)} segments...")
-        ids, docs, metas = [], [], []
+        ids, docs, augmented_docs, metas = [], [], [], []
         n = 0
         for seg in segments:
             seg_chunks = _chunk_text(seg["text"])
             for chunk in seg_chunks:
                 ids.append(f"{doc_id}:{n}")
                 docs.append(chunk)
+                
+                # Construct augmented text to generate rich embeddings
+                loc_str = f" | Section: {seg['loc']}" if seg['loc'] else ""
+                augmented_chunk = f"Document: {source}{loc_str} | {chunk}"
+                augmented_docs.append(augmented_chunk)
+                
                 metas.append(
                     {
                         "doc_id": doc_id,
@@ -248,8 +254,8 @@ def index_document(
             print(f"[RAG.INDEX] No chunks generated for doc_id={doc_id}. Skipping VectorStore.add.")
             return 0
             
-        print(f"[RAG.INDEX] Ready to embed and add {len(docs)} chunks to vector store for doc_id={doc_id}.")
-        embeddings = embed(docs)
+        print(f"[RAG.INDEX] Ready to embed {len(docs)} chunks using augmented text to vector store for doc_id={doc_id}.")
+        embeddings = embed(augmented_docs)
         get_vector_store().add(ids, docs, metas, embeddings)
         print(f"[RAG.INDEX] Successfully indexed doc_id={doc_id} with {n} chunks.")
         return n
