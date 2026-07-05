@@ -86,6 +86,10 @@ class WorkspaceCreate(BaseModel):
     allowed_domains: str = ""
     credit_balance: int = 20
     tier: str = "free"
+    monthly_query_limit: Optional[int] = None
+    max_users: Optional[int] = None
+    billing_cycle_start: Optional[datetime] = None
+    billing_cycle_end: Optional[datetime] = None
 
 
 class WorkspaceCreditsUpdate(BaseModel):
@@ -96,6 +100,10 @@ class WorkspaceUpdate(BaseModel):
     name: str
     allowed_domains: str = ""
     tier: str = "free"
+    monthly_query_limit: int
+    max_users: int
+    billing_cycle_start: datetime
+    billing_cycle_end: datetime
 
 
 class UserUpdate(BaseModel):
@@ -120,4 +128,21 @@ class AgentApiKeyResponse(BaseModel):
 class WebhookSubscriptionCreate(BaseModel):
     url: str
     event_type: str
+
+
+class TierConfigResponse(BaseModel):
+    id: int
+    name: str
+    display_name: str
+    monthly_price_usdc: float
+    monthly_query_limit: int
+    max_users: int
+    created_at: datetime
+
+
+class TierConfigUpdate(BaseModel):
+    display_name: str
+    monthly_price_usdc: float
+    monthly_query_limit: int
+    max_users: int
 

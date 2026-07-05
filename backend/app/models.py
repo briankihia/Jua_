@@ -21,6 +21,10 @@ class Workspace(SQLModel, table=True):
     is_active: bool = Field(default=True)
     tier: str = "free"
     credit_balance: int = 0
+    monthly_query_limit: int = 20
+    max_users: int = 5
+    billing_cycle_start: datetime = Field(default_factory=_now)
+    billing_cycle_end: datetime = Field(default_factory=_now)
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -117,6 +121,17 @@ class WebhookSubscription(SQLModel, table=True):
     url: str
     event_type: str  # "credits.low" | "document.created" | "user.pending"
     is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class TierConfig(SQLModel, table=True):
+    __tablename__ = "tier_config"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(unique=True, index=True)  # "free", "starter", "growth", "scale"
+    display_name: str
+    monthly_price_usdc: float
+    monthly_query_limit: int
+    max_users: int
     created_at: datetime = Field(default_factory=_now)
 
 

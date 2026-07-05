@@ -108,9 +108,19 @@ export const api = {
       body: JSON.stringify({ tx_hash }),
     }).then(handle),
   graph: () => fetch(`${BASE}/documents/graph`, { headers: headers() }).then(handle),
+  getTiers: () => fetch(`${BASE}/admin/tiers`, { headers: headers() }).then(handle),
   superAdmin: {
     getWorkspaces: () => fetch(`${BASE}/super-admin/workspaces`, { headers: headers() }).then(handle),
-    createWorkspace: (body: { name: string; allowed_domains: string; credit_balance: number; tier: string }) =>
+    createWorkspace: (body: {
+      name: string;
+      allowed_domains: string;
+      credit_balance: number;
+      tier: string;
+      monthly_query_limit?: number;
+      max_users?: number;
+      billing_cycle_start?: string;
+      billing_cycle_end?: string;
+    }) =>
       fetch(`${BASE}/super-admin/workspaces`, {
         method: "POST",
         headers: headers({ "Content-Type": "application/json" }),
@@ -126,8 +136,27 @@ export const api = {
       }).then(handle),
     getWorkspaceAnalytics: (workspaceId: number) =>
       fetch(`${BASE}/super-admin/workspaces/${workspaceId}/analytics`, { headers: headers() }).then(handle),
-    updateWorkspace: (workspaceId: number, body: { name: string; allowed_domains: string; tier: string }) =>
+    updateWorkspace: (workspaceId: number, body: {
+      name: string;
+      allowed_domains: string;
+      tier: string;
+      monthly_query_limit: number;
+      max_users: number;
+      billing_cycle_start: string;
+      billing_cycle_end: string;
+    }) =>
       fetch(`${BASE}/super-admin/workspaces/${workspaceId}`, {
+        method: "PUT",
+        headers: headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      }).then(handle),
+    updateTier: (name: string, body: {
+      display_name: string;
+      monthly_price_usdc: number;
+      monthly_query_limit: number;
+      max_users: number;
+    }) =>
+      fetch(`${BASE}/super-admin/tiers/${encodeURIComponent(name)}`, {
         method: "PUT",
         headers: headers({ "Content-Type": "application/json" }),
         body: JSON.stringify(body),
