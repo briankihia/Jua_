@@ -191,82 +191,103 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
   }
 
   return (
-    <div className="auth-wrap">
-      <div className="panel auth-card">
-        <div className="brand" style={{ marginBottom: 6 }}>
-          <span className="dot" /> Jua
-        </div>
-        <div className="hint" style={{ marginBottom: 16 }}>
-          Ask your organisation anything. Cited answers, paid for on Avalanche.
-        </div>
-
-        <div className="tabs">
-          <button className={mode === "login" ? "tab active" : "tab"} onClick={() => { setMode("login"); setErr(""); setSuccessMsg(""); }}>
-            Log in
-          </button>
-          <button className={mode === "signup" ? "tab active" : "tab"} onClick={() => { setMode("signup"); setErr(""); setSuccessMsg(""); }}>
-            Sign up
-          </button>
-        </div>
-
-        {mode === "signup" && (
-          <>
-            <div className="field">
-              <label>Your name</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="field">
-              <label>Authorized Company</label>
-              <select
-                value={selectedCompanyId}
-                onChange={(e) => setSelectedCompanyId(Number(e.target.value))}
-                style={{ width: "100%", background: "var(--panel-2)", color: "var(--text)" }}
-              >
-                <option value="" disabled>-- Select Company --</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
-        )}
-        <div className="field">
-          <label>Email</label>
-          <input type="text" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Password</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
-          />
-        </div>
-        <button onClick={submit} disabled={busy} style={{ width: "100%" }}>
-          {busy ? "…" : mode === "login" ? "Log in" : "Sign up"}
-        </button>
-        {err && <div className="err">{err}</div>}
-        {successMsg && <div className="ok" style={{ color: "var(--good)" }}>{successMsg}</div>}
-
-        {demo.users.length > 0 && (
-          <>
-            <div className="divider" />
-            <div className="hint" style={{ marginBottom: 8 }}>
-              Or try the demo — one click logs you in as a Jua team member:
-            </div>
-            <div className="examples">
-              {demo.users.map((u) => (
-                <button key={u.email} className="example" disabled={busy} onClick={() => quick(u)}>
-                  {u.name} · <span style={{ color: "var(--muted)" }}>{u.role}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+    <div>
+      {/* Logo */}
+      <div className="auth-logo">
+        <svg className="auth-logo-mark" viewBox="0 0 100 100" fill="none">
+          <circle cx="50" cy="50" r="16" fill="#F5A623" />
+          <g stroke="#F5A623" strokeWidth="4" strokeLinecap="round">
+            <line x1="50" y1="8"  x2="50" y2="20" />
+            <line x1="50" y1="80" x2="50" y2="92" />
+            <line x1="8"  y1="50" x2="20" y2="50" />
+            <line x1="80" y1="50" x2="92" y2="50" />
+            <line x1="20" y1="20" x2="28" y2="28" />
+            <line x1="72" y1="72" x2="80" y2="80" />
+            <line x1="20" y1="80" x2="28" y2="72" />
+            <line x1="72" y1="28" x2="80" y2="20" />
+          </g>
+        </svg>
+        <span className="auth-logo-name">Jua</span>
       </div>
+      <p className="auth-tagline">
+        Ask your organisation anything. Cited answers, paid for on Avalanche.
+      </p>
+
+      {/* Tab switcher */}
+      <div className="auth-tabs">
+        <button
+          className={mode === "login" ? "auth-tab active" : "auth-tab"}
+          onClick={() => { setMode("login"); setErr(""); setSuccessMsg(""); }}
+        >
+          Log in
+        </button>
+        <button
+          className={mode === "signup" ? "auth-tab active" : "auth-tab"}
+          onClick={() => { setMode("signup"); setErr(""); setSuccessMsg(""); }}
+        >
+          Sign up
+        </button>
+      </div>
+
+      {/* Signup-only fields */}
+      {mode === "signup" && (
+        <>
+          <div className="auth-field">
+            <label>Your name</label>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Doe" />
+          </div>
+          <div className="auth-field">
+            <label>Company</label>
+            <select value={selectedCompanyId} onChange={(e) => setSelectedCompanyId(Number(e.target.value))}>
+              <option value="" disabled>— Select company —</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
+
+      {/* Common fields */}
+      <div className="auth-field">
+        <label>Email</label>
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
+      </div>
+      <div className="auth-field">
+        <label>Password</label>
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && submit()}
+          placeholder="••••••••"
+        />
+      </div>
+
+      <button className="auth-submit-btn" onClick={submit} disabled={busy}>
+        {busy ? "…" : mode === "login" ? "Log in" : "Create account"}
+      </button>
+
+      {err && <div className="auth-err">{err}</div>}
+      {successMsg && <div className="auth-ok">{successMsg}</div>}
+
+      {/* Demo quick-login */}
+      {demo.users.length > 0 && (
+        <>
+          <div className="auth-divider">
+            <span className="auth-divider-text">or try the demo</span>
+          </div>
+          <p className="auth-demo-hint">One click — log in as a Jua team member</p>
+          <div className="auth-demo-list">
+            {demo.users.map((u) => (
+              <button key={u.email} className="auth-demo-btn" disabled={busy} onClick={() => quick(u)}>
+                <span>{u.name}</span>
+                <span className="auth-demo-role">{u.role}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
