@@ -21,7 +21,7 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
  * 4. Run \`syncVaultToJua\` manually to test.
  * 5. Add a Trigger (clock icon in left sidebar) to run \`syncVaultToJua\` hourly.
  */
-const JUA_URL = "https://kuzana.onrender.com"; // Kuzana backend URL
+const JUA_URL = "https://kuzana-2.onrender.com"; // Kuzana backend URL
 const DRIVE_FOLDER_ID = "YOUR_DRIVE_FOLDER_ID"; // Replace with your folder ID
 
 // Credentials of your Workspace admin user
@@ -182,7 +182,7 @@ jobs:
             FILES_JSON=\$(echo "\$FILES_JSON" | jq --arg path "\$file" --arg content "\$CONTENT" '. + [{path: \$path, content: \$content}]')
           done
           
-          curl -X POST "https://kuzana.onrender.com/sync/vault" \\
+          curl -X POST "https://kuzana-2.onrender.com/sync/vault" \\
             -H "Content-Type: application/json" \\
             -H "Authorization: Bearer \\\${{ secrets.JUA_API_TOKEN }}" \\
             -d "{\\"files\\": \$FILES_JSON}"`;
@@ -214,7 +214,7 @@ async function handleOneDriveWebhook(notification) {
   const contentRes = await axios.get(fileData.data['@microsoft.graph.downloadUrl']);
   
   // Sync to Kuzana API
-  await axios.post('https://kuzana.onrender.com/sync/vault', {
+  await axios.post('https://kuzana-2.onrender.com/sync/vault', {
     files: [{
       path: fileData.data.name,
       content: contentRes.data
@@ -224,7 +224,7 @@ async function handleOneDriveWebhook(notification) {
   });
 }`;
 
-  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || (typeof window !== "undefined" ? window.location.origin : "https://kuzana.onrender.com");
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || (typeof window !== "undefined" ? window.location.origin : "https://kuzana-2.onrender.com");
   const agentsCode = `{
   "mcpServers": {
     "kuzana-brain": {
@@ -619,7 +619,7 @@ async function handleOneDriveWebhook(notification) {
                       Automate document ingestion from your company Google Drive. This integration runs on a recurring trigger to sync a folder's files directly to Jua.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Supported Formats:</strong> Markdown files (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), and native Google Docs (extracted and parsed automatically).
+                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), Word documents (<code>.docx</code>), PDFs (<code>.pdf</code>), and native Google Docs — all extracted and parsed automatically.
                     </p>
                     <p style={{ marginTop: "12px" }}>
                       <strong>Automatic Updates:</strong> You do not need to create new files to push updates. Modifying an existing file in Google Drive updates the document in Jua. Only the changes you make are pushed to the Jua dashboard, keeping the indexing fast and efficient.
@@ -654,7 +654,7 @@ async function handleOneDriveWebhook(notification) {
                       Keep repository readme files and team wiki docs automatically aligned with your Jua Vault using a simple GitHub Actions CI/CD trigger.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>) and plain text (<code>.txt</code>) files nested in your repository folders.
+                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), Word documents (<code>.docx</code>), and PDFs (<code>.pdf</code>) committed anywhere in your repository.
                     </p>
                     <p style={{ marginTop: "12px" }}>
                       <strong>Incremental Updates:</strong> There is no need to manually re-add documents. When files are modified and pushed to your branch, the GitHub Action automatically sends the updated contents. Jua tracks file paths to refresh existing documents in place, rather than duplicating them.
@@ -689,7 +689,7 @@ async function handleOneDriveWebhook(notification) {
                       Integrate with Microsoft 365. Receive real-time push notifications when documents change in your team's OneDrive or SharePoint library.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>) and plain text (<code>.txt</code>) files located inside your shared folders.
+                      <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), Word documents (<code>.docx</code>), and PDFs (<code>.pdf</code>) located inside your shared OneDrive folders.
                     </p>
                     <p style={{ marginTop: "12px" }}>
                       <strong>Seamless Sync:</strong> Only modified files are processed and synced. When a collaborator edits a shared file in OneDrive, Microsoft Graph triggers a webhook. The webhook server downloads the changes and updates the file on your Jua dashboard.
