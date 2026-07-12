@@ -69,15 +69,28 @@ TOOLS = [
 ]
 
 @router.get("/sse")
-async def mcp_sse(user: User = Depends(get_mcp_user)):
+async def mcp_sse(
+    authorization: Optional[str] = Header(default=None),
+    token: Optional[str] = Query(default=None),
+    user: User = Depends(get_mcp_user)
+):
     session_id = str(uuid.uuid4())
     queue = asyncio.Queue()
     active_sessions[session_id] = queue
     
+    actual_token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        actual_token = authorization.split(" ", 1)[1]
+    elif token:
+        actual_token = token
+        
     async def event_generator():
         try:
             # Yield initial endpoint URL to tell client where to send POSTs
-            yield f"event: endpoint\ndata: /mcp/messages?session_id={session_id}\n\n"
+            endpoint_url = f"/mcp/messages?session_id={session_id}"
+            if actual_token:
+                endpoint_url += f"&token={actual_token}"
+            yield f"event: endpoint\ndata: {endpoint_url}\n\n"
             
             while True:
                 # Wait for JSON-RPC response messages from the POST queue
