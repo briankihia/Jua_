@@ -93,10 +93,14 @@ async def mcp_sse(
             yield f"event: endpoint\ndata: {endpoint_url}\n\n"
             
             while True:
-                # Wait for JSON-RPC response messages from the POST queue
-                msg = await queue.get()
-                yield f"event: message\ndata: {json.dumps(msg)}\n\n"
-                queue.task_done()
+                try:
+                    # Wait for JSON-RPC response messages from the POST queue
+                    msg = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"event: message\ndata: {json.dumps(msg)}\n\n"
+                    queue.task_done()
+                except asyncio.TimeoutError:
+                    # Send an empty comment line as a keep-alive
+                    yield ": ping\n\n"
         except asyncio.CancelledError:
             pass
         finally:
@@ -149,8 +153,12 @@ async def mcp_messages(
             from .main import query as run_query
             from .schemas import QueryRequest
             try:
-                # Call query endpoint synchronously
-                res = run_query(QueryRequest(question=arguments.get("question", "")), user=user)
+                # Call query endpoint in worker thread to avoid blocking the event loop
+                res = await asyncio.to_thread(
+                    run_query,
+                    QueryRequest(question=arguments.get("question", "")),
+                    user=user
+                )
                 answer = res.answer
                 sources = res.sources
                 output = f"Answer:\n{answer}\n\nSources/Citations:\n"
@@ -166,7 +174,13 @@ async def mcp_messages(
             from .schemas import SyncRequest, SyncFile
             try:
                 sync_file = SyncFile(path=arguments.get("filename", ""), content=arguments.get("content", ""))
-                res = run_sync(SyncRequest(files=[sync_file]), user=user)
+                sync_request = SyncRequest(files=[sync_file])
+                # Call sync endpoint in worker thread to avoid blocking the event loop
+                res = await asyncio.to_thread(
+                    run_sync,
+                    sync_request,
+                    user=user
+                )
                 output = f"Sync successful. Synced count: {res.get('synced_count', 0)}. Updated document IDs: {res.get('updated_doc_ids', [])}."
                 result = {"content": [{"type": "text", "text": output}]}
             except Exception as e:
@@ -174,10 +188,19 @@ async def mcp_messages(
                 
         elif tool_name == "check_credits":
             check_agent_scope(user, "read")
-            with get_session() as s:
-                ws = s.get(Workspace, user.workspace_id)
-                credits = ws.credit_balance if ws else 0
-                result = {"content": [{"type": "text", "text": f"Workspace: {ws.name if ws else 'Unknown'}, Credits: {credits}"}]}
+            
+            def db_check_credits():
+                with get_session() as s:
+                    ws = s.get(Workspace, user.workspace_id)
+                    credits = ws.credit_balance if ws else 0
+                    return ws.name if ws else 'Unknown', credits
+            
+            try:
+                # Call DB operation in worker thread to avoid blocking the event loop
+                ws_name, credits = await asyncio.to_thread(db_check_credits)
+                result = {"content": [{"type": "text", "text": f"Workspace: {ws_name}, Credits: {credits}"}]}
+            except Exception as e:
+                result = {"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True}
         else:
             result = {"content": [{"type": "text", "text": f"Error: Tool '{tool_name}' not found."}], "isError": True}
             
