@@ -553,13 +553,17 @@ async def ingest(
             raw.hex()
         )
         
+        # Refresh document to load fields updated by task (e.g. n_chunks) if run synchronously
+        s.refresh(doc)
+        
         return JSONResponse(
             status_code=202,
             content={
                 "document_id": doc.id,
                 "status": "processing",
-                "visibility": visibility,
-                "is_personal": is_personal,
+                "chunks": doc.n_chunks,
+                "visibility": doc.visibility,
+                "is_personal": doc.is_personal,
                 "participants": participants,
             }
         )
