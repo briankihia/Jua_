@@ -4,6 +4,10 @@ from .config import settings
 
 # Initialize Celery app
 celery_app = Celery("tasks", broker=settings.redis_url, backend=settings.redis_url)
+celery_app.conf.update(
+    task_always_eager=os.getenv("CELERY_ALWAYS_EAGER", "True").lower() == "true",
+    task_eager_propagates=True,
+)
 
 @celery_app.task
 def process_ingestion_task(

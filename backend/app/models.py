@@ -53,6 +53,7 @@ class Document(SQLModel, table=True):
     participants: str = ""  # comma-separated names for "go talk to X"
     n_chunks: int = 0
     content: str = ""  # Raw document text for editing / syncing
+    content_hash: str = Field(default="", index=True)
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -143,6 +144,7 @@ class DocumentChunk(SQLModel, table=True):
     doc_id: int = Field(foreign_key="document.id", ondelete="CASCADE")
     workspace_id: int
     text: str
+    parent_text: str = ""
     loc: str = ""
     embedding: list[float] = Field(sa_column=Column(Vector(256)))
 

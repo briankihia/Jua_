@@ -77,12 +77,35 @@ def init_db() -> None:
         try:
             s.execute(text("SELECT content FROM document LIMIT 1"))
         except Exception:
-            s.rollback()
             try:
                 s.execute(text("ALTER TABLE document ADD COLUMN content TEXT DEFAULT ''"))
                 s.commit()
             except Exception as e:
                 print(f"Migration error content: {e}")
+                s.rollback()
+
+        # Check document.content_hash
+        try:
+            s.execute(text("SELECT content_hash FROM document LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document ADD COLUMN content_hash VARCHAR(64) DEFAULT ''"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error content_hash: {e}")
+                s.rollback()
+
+        # Check document_chunk.parent_text
+        try:
+            s.execute(text("SELECT parent_text FROM document_chunk LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_chunk ADD COLUMN parent_text TEXT DEFAULT ''"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error parent_text: {e}")
                 s.rollback()
 
         # Check chatmessage.thread_id

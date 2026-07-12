@@ -662,14 +662,17 @@ function ChatApp({
                   <div key={i} className={`msg ${m.role}`}>
                     {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
                     {m.sources && m.sources.length > 0 && (
-                      <div className="sources">
-                        {m.sources.map((s) => (
-                          <span className="chip" key={s.n} title={s.snippet}>
-                            [{s.n}] <b>{s.source}</b>
-                            {s.loc ? ` › ${s.loc}` : ""}
-                          </span>
-                        ))}
-                      </div>
+                      <>
+                        {"\n\n"}
+                        <div className="sources">
+                          {m.sources.map((s) => (
+                            <span className="chip" key={s.n} title={s.snippet}>
+                              [{s.n}] <b>{s.source}</b>
+                              {s.loc ? ` › ${s.loc}` : ""}
+                            </span>
+                          ))}
+                        </div>
+                      </>
                     )}
                   </div>
                 ))}

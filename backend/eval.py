@@ -22,6 +22,7 @@ CASES = [
     ("who do I contact about fellowship intros?", "onboarding_faq.md"),
     ("what is the capital of France?", None),  # out of scope -> guardrail
     ("how do I reset my Netflix password?", None),  # out of scope -> guardrail
+    ("what is modularity?", "principles.md"),
 ]
 
 
@@ -43,10 +44,28 @@ def main() -> None:
             content=faq.decode("utf-8", errors="ignore")
         )
         s.add(doc1)
+        
+        doc3_content = """# Software Engineering Principles
+These are the core principles of software development:
+o Modularity: Breaking down a system into smaller, self-contained modules that can be developed and tested independently.
+o Abstraction: Hiding internal implementation details and exposing only the necessary interface to the user.
+o Encapsulation: Bundling data and methods that operate on that data together inside a single unit or class."""
+        doc3 = Document(
+            id=3,
+            workspace_id=1,
+            uploader_id=10,
+            source="principles.md",
+            visibility="workspace",
+            is_personal=False,
+            content=doc3_content
+        )
+        s.add(doc3)
         s.commit()
 
     rag.index_document(1, 1, 10, "onboarding_faq.md", "workspace", False,
                        raw=faq, filename="onboarding_faq.md")
+    rag.index_document(3, 1, 10, "principles.md", "workspace", False,
+                       text=doc3_content)
 
     passed = 0
     for q, expected in CASES:

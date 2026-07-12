@@ -201,6 +201,7 @@ def _startup() -> None:
 def _seed_documents() -> None:
     """Index the bundled sample docs once, so the demo works out of the box."""
     import os
+    import hashlib
 
     with get_session() as s:
         ws = s.exec(select(Workspace)).first()
@@ -218,9 +219,20 @@ def _seed_documents() -> None:
             if not os.path.exists(path) or not uploader:
                 continue
             raw = open(path, "rb").read()
+            full_text = rag.get_full_text(fname, raw)
+            
+            # Check frontmatter if markdown/text
+            fm = {}
+            clean_text = full_text
+            if fname.lower().endswith((".md", ".markdown", ".txt")):
+                fm, clean_text = rag.parse_frontmatter(full_text)
+                
+            doc_hash = hashlib.sha256(clean_text.encode("utf-8", errors="ignore")).hexdigest()
+            
             doc = Document(
                 workspace_id=ws.id, uploader_id=uploader.id, source=fname,
                 visibility=vis, is_personal=personal, participants=parts,
+                content=full_text, content_hash=doc_hash,
             )
             s.add(doc)
             s.commit()
@@ -513,6 +525,9 @@ async def ingest(
         if not participants:
             participants = ", ".join(auto_parts)
 
+    import hashlib
+    doc_hash = hashlib.sha256(clean_text.encode("utf-8", errors="ignore")).hexdigest()
+
     with get_session() as s:
         doc = Document(
             workspace_id=user.workspace_id,
@@ -522,6 +537,7 @@ async def ingest(
             is_personal=is_personal,
             participants=participants,
             content=full_text,
+            content_hash=doc_hash,
         )
         s.add(doc)
         s.commit()
@@ -633,16 +649,24 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         if remaining < 10:
             dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
-        sources = [
-            Source(
-                n=i + 1,
-                source=h["meta"].get("source", "unknown"),
-                loc=h["meta"].get("loc", ""),
-                snippet=h["text"][:200],
-                similarity=round(h.get("similarity", 0.0), 3),
-            )
-            for i, h in enumerate(public_hits)
-        ]
+        label_to_num = {}
+        sources = []
+        for h in public_hits:
+            src_name = h["meta"].get("source", "unknown")
+            loc = h["meta"].get("loc", "")
+            lbl = f"{src_name} › {loc}" if loc else src_name
+            if lbl not in label_to_num:
+                num = len(label_to_num) + 1
+                label_to_num[lbl] = num
+                sources.append(
+                    Source(
+                        n=num,
+                        source=src_name,
+                        loc=loc,
+                        snippet=h["text"][:200],
+                        similarity=round(h.get("similarity", 0.0), 3),
+                    )
+                )
         s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
         s.add(
             ChatMessage(
@@ -761,16 +785,24 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             if remaining < 10:
                 dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
-            sources = [
-                Source(
-                    n=i + 1,
-                    source=h["meta"].get("source", "unknown"),
-                    loc=h["meta"].get("loc", ""),
-                    snippet=h["text"][:200],
-                    similarity=round(h.get("similarity", 0.0), 3),
-                )
-                for i, h in enumerate(public_hits)
-            ]
+            label_to_num = {}
+            sources = []
+            for h in public_hits:
+                src_name = h["meta"].get("source", "unknown")
+                loc = h["meta"].get("loc", "")
+                lbl = f"{src_name} › {loc}" if loc else src_name
+                if lbl not in label_to_num:
+                    num = len(label_to_num) + 1
+                    label_to_num[lbl] = num
+                    sources.append(
+                        Source(
+                            n=num,
+                            source=src_name,
+                            loc=loc,
+                            snippet=h["text"][:200],
+                            similarity=round(h.get("similarity", 0.0), 3),
+                        )
+                    )
             s.add(
                 ChatMessage(
                     workspace_id=ws.id, user_id=user.id, role="assistant",
@@ -1339,22 +1371,29 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
             is_personal = bool(fm.get("is_personal", False))
             participants = str(fm.get("participants", ""))
             
+            import hashlib
+            current_hash = hashlib.sha256(clean_content.encode("utf-8", errors="ignore")).hexdigest()
+            
             if doc:
                 print(f"[SYNC] Found existing document in DB (ID: {doc.id}, source: {doc.source})")
-                chunks_in_store = any(m.get("doc_id") == doc.id for m in rag.get_vector_store().metadatas)
-                if doc.content != f.content or not chunks_in_store:
-                    if doc.content != f.content:
+                chunks_in_store = s.exec(
+                    select(DocumentChunk).where(DocumentChunk.doc_id == doc.id)
+                ).first() is not None
+                
+                if doc.content_hash != current_hash or not chunks_in_store:
+                    if doc.content_hash != current_hash:
                         print(f"[SYNC] Document content changed. Updating Document ID {doc.id}...")
                     else:
-                        print(f"[SYNC] Document chunks missing from vector store. Re-indexing Document ID {doc.id}...")
+                        print(f"[SYNC] Document chunks missing from database. Re-indexing Document ID {doc.id}...")
                     doc.content = f.content
+                    doc.content_hash = current_hash
                     doc.visibility = visibility
                     doc.is_personal = is_personal
                     doc.participants = participants
                     s.add(doc)
                     s.commit()
                     
-                    print(f"[SYNC] Re-indexing Document ID {doc.id} in vector store...")
+                    print(f"[SYNC] Re-indexing Document ID {doc.id}...")
                     rag.delete_document(doc.id)
                     n = rag.index_document(
                         doc_id=doc.id,
@@ -1376,7 +1415,7 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                         {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
                     )
                 else:
-                    print(f"[SYNC] Document content matches exactly and exists in vector store. Skipping update/re-indexing.")
+                    print(f"[SYNC] Document content hash matches exactly and exists in database. Skipping update/re-indexing.")
             else:
                 print(f"[SYNC] Document '{filename}' not found in DB. Creating new Document...")
                 doc = Document(
@@ -1386,12 +1425,13 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     visibility=visibility,
                     is_personal=is_personal,
                     participants=participants,
-                    content=f.content
+                    content=f.content,
+                    content_hash=current_hash
                 )
                 s.add(doc)
                 s.commit()
                 s.refresh(doc)
-                print(f"[SYNC] Created new Document ID {doc.id} in DB. Indexing in vector store...")
+                print(f"[SYNC] Created new Document ID {doc.id} in DB. Indexing in database...")
                 
                 n = rag.index_document(
                     doc_id=doc.id,

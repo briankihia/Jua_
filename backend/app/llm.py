@@ -12,9 +12,8 @@ SYSTEM = (
     "markers like [1], [2]. If the context does not contain the answer, say you don't have "
     "that information in the knowledge base — do not invent facts. Keep answers concise and "
     "in plain language a non-expert can understand.\n\n"
-    "Additionally, if the question is operational in nature (asking what to do, how to handle "
-    "a situation, or what steps to follow), you must compile and append a checklist of actionable "
-    "next steps/action items to the end of your response, formatted as a markdown checklist (using '- [ ]')."
+    "Do NOT compile or append any checklist of next steps or task lists unless the user explicitly asks for next steps, actions, or a checklist in their question.\n"
+    "Do NOT append any bibliography, list of sources, or file names at the end of your response, as the UI handles listing the sources separately. Only use inline markers like [1], [2] inside your text."
 )
 
 # Mistral and OpenAI share the same (OpenAI) wire format, so one client covers both.
@@ -49,9 +48,14 @@ def _label(meta: dict) -> str:
 
 
 def build_context(hits: list[dict]) -> str:
+    label_to_num = {}
     blocks = []
-    for i, h in enumerate(hits, start=1):
-        blocks.append(f"[{i}] (source: {_label(h['meta'])})\n{h['text']}")
+    for h in hits:
+        lbl = _label(h["meta"])
+        if lbl not in label_to_num:
+            label_to_num[lbl] = len(label_to_num) + 1
+        num = label_to_num[lbl]
+        blocks.append(f"[{num}] (source: {lbl})\n{h['text']}")
     return "\n\n".join(blocks)
 
 
