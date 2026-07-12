@@ -19,6 +19,40 @@ from .models import Document, DocumentChunk
 
 _model: StaticModel | None = None
 
+ACRONYMS = {
+    "wfh": "work from home, remote work",
+    "pto": "paid time off, vacation, leave",
+    "ooo": "out of office",
+    "ooto": "out of office",
+    "nda": "non disclosure agreement",
+    "okr": "objectives and key results",
+    "kpi": "key performance indicator",
+    "sop": "standard operating procedure",
+    "hr": "human resources",
+    "qa": "quality assurance",
+    "poc": "proof of concept",
+    "roi": "return on investment",
+    "sla": "service level agreement",
+    "mou": "memorandum of understanding",
+    "pii": "personally identifiable information",
+    "faq": "frequently asked questions",
+}
+
+
+def expand_acronyms(query: str) -> str:
+    words = re.findall(r"\b\w+\b", query)
+    replacements = {}
+    for word in words:
+        w_lower = word.lower()
+        if w_lower in ACRONYMS:
+            replacements[word] = f"{word} ({ACRONYMS[w_lower]})"
+    
+    expanded = query
+    for word, replacement in replacements.items():
+        expanded = re.sub(r"\b" + re.escape(word) + r"\b", replacement, expanded)
+    return expanded
+
+
 
 def _embedder() -> StaticModel:
     global _model
@@ -66,15 +100,65 @@ def extract_wiki_links(text: str) -> list[str]:
     return links
 
 
+def extract_pdf_with_tables(raw: bytes) -> list[dict]:
+    import pdfplumber
+    segs = []
+    with pdfplumber.open(io.BytesIO(raw)) as pdf:
+        for i, page in enumerate(pdf.pages, start=1):
+            text = page.extract_text() or ""
+            tables = page.extract_tables()
+            
+            # Format extracted tables as markdown
+            markdown_tables = []
+            for table in tables:
+                if not table or not any(table):
+                    continue
+                
+                # Normalize row sizes to max row size in this table
+                max_cols = max(len(row) for row in table)
+                normalized_table = []
+                for row in table:
+                    normalized_row = [str(cell or "").strip().replace("\n", " ") for cell in row]
+                    normalized_row += [""] * (max_cols - len(normalized_row))
+                    normalized_table.append(normalized_row)
+                
+                headers = normalized_table[0]
+                rows = normalized_table[1:]
+                
+                # Format headers and rows
+                col_widths = [max(len(str(val)) for val in col) for col in zip(*normalized_table)]
+                # Simple markdown table construction
+                hdr_str = " | ".join(h.ljust(col_widths[idx]) for idx, h in enumerate(headers))
+                sep_str = "-|-".join("-" * col_widths[idx] for idx in range(len(headers)))
+                row_strs = []
+                for r in rows:
+                    row_strs.append(" | ".join(cell.ljust(col_widths[idx]) for idx, cell in enumerate(r)))
+                
+                md_table = f"\n\n| {hdr_str} |\n| {sep_str} |\n" + "\n".join(f"| {r_str} |" for r_str in row_strs)
+                markdown_tables.append(md_table)
+            
+            if markdown_tables:
+                text += "\n\n### Extracted Page Tables:\n" + "\n\n".join(markdown_tables)
+                
+            if text.strip():
+                segs.append({"loc": f"p.{i}", "text": text})
+    return segs
+
+
 def get_full_text(filename: str, raw: bytes) -> str:
     name = filename.lower()
     if name.endswith(".pdf"):
-        from pypdf import PdfReader
-        reader = PdfReader(io.BytesIO(raw))
-        pages = []
-        for page in reader.pages:
-            pages.append(page.extract_text() or "")
-        return "\n\n".join(pages)
+        try:
+            segs = extract_pdf_with_tables(raw)
+            return "\n\n".join(s["text"] for s in segs)
+        except Exception as e:
+            print(f"[RAG.FULLTEXT] pdfplumber failed: {e}. Falling back to pypdf.")
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(raw))
+            pages = []
+            for page in reader.pages:
+                pages.append(page.extract_text() or "")
+            return "\n\n".join(pages)
     elif name.endswith(".docx"):
         from docx import Document as Docx
         doc = Docx(io.BytesIO(raw))
@@ -89,16 +173,21 @@ def extract_segments(filename: str, raw: bytes) -> list[dict]:
     print(f"[RAG.SEGMENTS] Extracting segments from file={filename} (size: {len(raw)} bytes)...")
     name = filename.lower()
     if name.endswith(".pdf"):
-        from pypdf import PdfReader
-
-        reader = PdfReader(io.BytesIO(raw))
-        segs = []
-        for i, page in enumerate(reader.pages, start=1):
-            text = page.extract_text() or ""
-            if text.strip():
-                segs.append({"loc": f"p.{i}", "text": text})
-        print(f"[RAG.SEGMENTS] PDF extracted {len(segs)} page segments.")
-        return segs
+        try:
+            segs = extract_pdf_with_tables(raw)
+            print(f"[RAG.SEGMENTS] pdfplumber extracted {len(segs)} page segments.")
+            return segs
+        except Exception as e:
+            print(f"[RAG.SEGMENTS] pdfplumber failed: {e}. Falling back to pypdf.")
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(raw))
+            segs = []
+            for i, page in enumerate(reader.pages, start=1):
+                text = page.extract_text() or ""
+                if text.strip():
+                    segs.append({"loc": f"p.{i}", "text": text})
+            print(f"[RAG.SEGMENTS] pypdf extracted {len(segs)} page segments.")
+            return segs
 
     if name.endswith(".docx"):
         from docx import Document as Docx
@@ -174,25 +263,74 @@ def detect_personal(filename: str, text: str) -> tuple[bool, list[str]]:
 _SENT = re.compile(r"(?<=[.!?])\s+|\n{2,}")
 
 
-def _chunk_text(text: str, size: int = 900, overlap_sents: int = 1) -> list[str]:
+def _chunk_text_by_tokens(text: str, chunk_size: int = 300, overlap_sents: int = 1) -> list[str]:
     text = re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
     if not text:
         return []
+    
+    # Split into complete sentences
     sentences = [s.strip() for s in _SENT.split(text) if s.strip()]
     if not sentences:
         return [text]
-    chunks, cur, cur_len = [], [], 0
-    for sent in sentences:
-        if cur_len + len(sent) > size and cur:
+        
+    try:
+        import tiktoken
+        encoding = tiktoken.get_encoding("cl100k_base")
+        
+        chunks = []
+        current_chunk = []
+        current_tokens = 0
+        
+        i = 0
+        while i < len(sentences):
+            sentence = sentences[i]
+            sent_tokens = len(encoding.encode(sentence))
+            
+            # If a single sentence exceeds the chunk size, we must put it in its own chunk
+            if sent_tokens > chunk_size:
+                if current_chunk:
+                    chunks.append(" ".join(current_chunk))
+                    current_chunk = []
+                    current_tokens = 0
+                chunks.append(sentence)
+                i += 1
+                continue
+                
+            if current_tokens + sent_tokens > chunk_size:
+                chunks.append(" ".join(current_chunk))
+                # Overlap by overlap_sents sentences
+                overlap_count = min(len(current_chunk), overlap_sents)
+                if overlap_count > 0:
+                    current_chunk = current_chunk[-overlap_count:]
+                    current_tokens = sum(len(encoding.encode(s)) for s in current_chunk)
+                else:
+                    current_chunk = []
+                    current_tokens = 0
+                    
+            current_chunk.append(sentence)
+            current_tokens += sent_tokens
+            i += 1
+            
+        if current_chunk:
+            chunks.append(" ".join(current_chunk))
+            
+        print(f"[RAG.CHUNK] Sentence-aligned token chunked text into {len(chunks)} chunks.")
+        return chunks
+    except Exception as e:
+        print(f"[RAG.CHUNK] tiktoken chunking failed: {e}. Falling back to character-based sentence chunking.")
+        chunks, cur, cur_len = [], [], 0
+        # Fallback to original character-based sentence chunker of size 900
+        for sent in sentences:
+            if cur_len + len(sent) > 900 and cur:
+                chunks.append(" ".join(cur))
+                cur = cur[-overlap_sents:] if overlap_sents else []
+                cur_len = sum(len(s) for s in cur)
+            cur.append(sent)
+            cur_len += len(sent)
+        if cur:
             chunks.append(" ".join(cur))
-            cur = cur[-overlap_sents:] if overlap_sents else []
-            cur_len = sum(len(s) for s in cur)
-        cur.append(sent)
-        cur_len += len(sent)
-    if cur:
-        chunks.append(" ".join(cur))
-    print(f"[RAG.CHUNK] Chunked text ({len(text)} chars) into {len(chunks)} chunks using size={size}, overlap={overlap_sents}")
-    return chunks
+        print(f"[RAG.CHUNK] Fallback sentence-based chunked text into {len(chunks)} chunks.")
+        return chunks
 
 
 def index_document(
@@ -215,46 +353,48 @@ def index_document(
             segments = [{"loc": "", "text": text or ""}]
 
         print(f"[RAG.INDEX] Processing {len(segments)} segments...")
-        docs, augmented_docs, metas = [], [], []
+        docs, augmented_docs = [], []
         n = 0
         for seg in segments:
-            seg_chunks = _chunk_text(seg["text"])
-            for chunk in seg_chunks:
-                docs.append(chunk)
-                
-                # Construct augmented text to generate rich embeddings
-                loc_str = f" | Section: {seg['loc']}" if seg['loc'] else ""
-                augmented_chunk = f"Document: {source}{loc_str} | {chunk}"
-                augmented_docs.append(augmented_chunk)
-                
-                metas.append(
-                    {
-                        "loc": seg["loc"],
-                    }
-                )
-                n += 1
+            # 1. Generate Parent Chunks (size 300, overlap 1 sentence)
+            parent_chunks = _chunk_text_by_tokens(seg["text"], chunk_size=300, overlap_sents=1)
+            for parent_chunk in parent_chunks:
+                # 2. Generate Child Chunks (size 80, overlap 1 sentence) for precise matching
+                child_chunks = _chunk_text_by_tokens(parent_chunk, chunk_size=80, overlap_sents=1)
+                for child_chunk in child_chunks:
+                    docs.append({
+                        "child_text": child_chunk,
+                        "parent_text": parent_chunk,
+                        "loc": seg["loc"]
+                    })
+                    # Construct augmented text to generate rich embeddings based on Child Chunk
+                    loc_str = f" | Section: {seg['loc']}" if seg['loc'] else ""
+                    augmented_chunk = f"Document: {source}{loc_str} | {child_chunk}"
+                    augmented_docs.append(augmented_chunk)
+                    n += 1
         
         if not docs:
             print(f"[RAG.INDEX] No chunks generated for doc_id={doc_id}. Skipping database insert.")
             return 0
             
-        print(f"[RAG.INDEX] Ready to embed {len(docs)} chunks using augmented text to pgvector for doc_id={doc_id}.")
+        print(f"[RAG.INDEX] Ready to embed {len(docs)} child chunks using augmented text to pgvector for doc_id={doc_id}.")
         embeddings = embed(augmented_docs)
         
         from .db import get_session
         with get_session() as session:
-            for i, chunk in enumerate(docs):
+            for i, chunk_info in enumerate(docs):
                 db_chunk = DocumentChunk(
                     doc_id=doc_id,
                     workspace_id=workspace_id,
-                    text=chunk,
-                    loc=metas[i]["loc"],
+                    text=chunk_info["child_text"],
+                    parent_text=chunk_info["parent_text"],
+                    loc=chunk_info["loc"],
                     embedding=embeddings[i].tolist()  # pgvector expects python list of floats
                 )
                 session.add(db_chunk)
             session.commit()
             
-        print(f"[RAG.INDEX] Successfully indexed doc_id={doc_id} with {n} chunks in Postgres.")
+        print(f"[RAG.INDEX] Successfully indexed doc_id={doc_id} with {n} child chunks in Postgres.")
         return n
     except Exception as e:
         print(f"[RAG.INDEX] ERROR indexing doc_id={doc_id}: {e}")
@@ -287,6 +427,54 @@ def update_visibility(doc_id: int, visibility: str) -> None:
 
 
 # --------------------------------------------------------------- retrieval ---
+_ranker = None
+
+def _get_ranker():
+    global _ranker
+    if _ranker is None:
+        try:
+            from flashrank import Ranker
+            _ranker = Ranker()
+            print("[RAG.RERANK] FlashRank Ranker initialized successfully.")
+        except Exception as e:
+            print(f"[RAG.RERANK] FlashRank Ranker failed to initialize: {e}")
+    return _ranker
+
+
+def rerank_chunks(question: str, chunks: list[dict], k: int = 5) -> list[dict]:
+    if not chunks:
+        return []
+    
+    try:
+        ranker = _get_ranker()
+        if ranker is not None:
+            passages = []
+            for i, c in enumerate(chunks):
+                passages.append({
+                    "id": i,
+                    "text": c["text"],
+                    "meta": c["meta"]
+                })
+            
+            from flashrank import RerankRequest
+            req = RerankRequest(query=question, passages=passages)
+            results = ranker.rerank(req)
+            
+            reranked = []
+            for res in results[:k]:
+                idx = res["id"]
+                original = chunks[idx]
+                original["similarity"] = float(res["score"])
+                reranked.append(original)
+            
+            print(f"[RAG.RERANK] FlashRank successfully reranked {len(chunks)} down to {len(reranked)}.")
+            return reranked
+    except Exception as e:
+        print(f"[RAG.RERANK] flashrank reranking failed: {e}. Falling back to top {k} based on RRF rank.")
+        
+    return chunks[:k]
+
+
 def retrieve(
     question: str,
     workspace_id: int,
@@ -295,62 +483,169 @@ def retrieve(
     k: int = 5,
     min_similarity: float | None = None,
 ) -> list[dict]:
-    """Top-k chunks respecting workspace + visibility/role access and a relevance floor."""
+    """Top-k chunks respecting workspace + visibility/role access, exact-match sparse lookup, RRF merging, and FlashRank reranking."""
     floor = settings.min_similarity if min_similarity is None else min_similarity
-    print(f"[RAG.RETRIEVE] Query: '{question}', workspace_id={workspace_id}, user_id={user_id}, non_private={non_private_visibilities}, min_similarity_floor={floor}")
+    
+    # 1. Acronym Expansion
+    expanded_question = expand_acronyms(question)
+    print(f"[RAG.RETRIEVE] Original Query: '{question}' | Expanded Query: '{expanded_question}'")
+    print(f"[RAG.RETRIEVE] workspace_id={workspace_id}, user_id={user_id}, non_private={non_private_visibilities}, floor={floor}")
 
     try:
         from .db import get_session
         from sqlmodel import select, or_, and_
         from .models import Document, DocumentLink
 
-        q_emb = embed([question])[0]
+        # 2. Embed the expanded query
+        q_emb = embed([expanded_question])[0]
         q_list = q_emb.tolist()
-        distance_expr = DocumentChunk.embedding.cosine_distance(q_list)
 
         with get_session() as session:
-            # Query DocumentChunk joining with Document to check visibility/access controls
-            query_stmt = (
-                select(DocumentChunk, Document, distance_expr.label("distance"))
-                .join(Document, DocumentChunk.doc_id == Document.id)
-                .where(Document.workspace_id == workspace_id)
-                .where(
-                    or_(
-                        Document.visibility.in_(non_private_visibilities),
-                        and_(
-                            Document.visibility == "private",
-                            Document.uploader_id == user_id
+            is_sqlite = session.bind.dialect.name == "sqlite"
+            
+            if is_sqlite:
+                # SQLite fallback: fetch all chunks and calculate similarity locally
+                query_stmt = (
+                    select(DocumentChunk, Document)
+                    .join(Document, DocumentChunk.doc_id == Document.id)
+                    .where(Document.workspace_id == workspace_id)
+                    .where(
+                        or_(
+                            Document.visibility.in_(non_private_visibilities),
+                            and_(
+                                Document.visibility == "private",
+                                Document.uploader_id == user_id
+                            )
                         )
                     )
                 )
-                .order_by("distance")
-                .limit(k)
-            )
-            
-            results = session.exec(query_stmt).all()
-            print(f"[RAG.RETRIEVE] Postgres returned {len(results)} raw hits.")
-            
-            filtered_hits = []
-            for chunk, doc, dist in results:
-                similarity = 1.0 - dist
-                print(f"[RAG.RETRIEVE] Raw Hit: doc_id={doc.id}, source={doc.source}, similarity={similarity:.4f}")
-                if similarity >= floor:
-                    filtered_hits.append({
-                        "text": chunk.text,
-                        "similarity": similarity,
-                        "meta": {
-                            "doc_id": chunk.doc_id,
-                            "workspace_id": doc.workspace_id,
-                            "uploader_id": doc.uploader_id,
-                            "source": doc.source,
-                            "loc": chunk.loc,
-                            "visibility": doc.visibility,
-                        }
-                    })
-            
-            print(f"[RAG.RETRIEVE] Filtered hits (similarity >= {floor}): {len(filtered_hits)}")
+                all_results = session.exec(query_stmt).all()
+                dense_results = []
+                if all_results:
+                    chunk_embeddings = np.array([c.embedding for c, _ in all_results], dtype=np.float32)
+                    norms = np.linalg.norm(chunk_embeddings, axis=1, keepdims=True)
+                    norms[norms == 0] = 1.0
+                    chunk_embeddings = chunk_embeddings / norms
+                    
+                    q_norm = np.linalg.norm(q_emb)
+                    q_norm = q_norm if q_norm > 0 else 1.0
+                    q_normalized = q_emb / q_norm
+                    
+                    similarities = chunk_embeddings @ q_normalized
+                    for idx, (chunk, doc) in enumerate(all_results):
+                        similarity = float(similarities[idx])
+                        dense_results.append((chunk, doc, 1.0 - similarity))
+                    
+                    dense_results.sort(key=lambda x: x[2])
+                    dense_results = dense_results[:15]
+                print(f"[RAG.RETRIEVE] SQLite local dense search returned {len(dense_results)} hits.")
+            else:
+                # Postgres path: use native pgvector <=> operator
+                distance_expr = DocumentChunk.embedding.cosine_distance(q_list)
+                dense_stmt = (
+                    select(DocumentChunk, Document, distance_expr.label("distance"))
+                    .join(Document, DocumentChunk.doc_id == Document.id)
+                    .where(Document.workspace_id == workspace_id)
+                    .where(
+                        or_(
+                            Document.visibility.in_(non_private_visibilities),
+                            and_(
+                                Document.visibility == "private",
+                                Document.uploader_id == user_id
+                            )
+                        )
+                    )
+                    .order_by("distance")
+                    .limit(15)
+                )
+                dense_results = session.exec(dense_stmt).all()
+                print(f"[RAG.RETRIEVE] Postgres dense search returned {len(dense_results)} raw hits.")
 
-            # Graph RAG enhancement
+            # Filter dense hits by floor
+            dense_hits = []
+            for chunk, doc, dist in dense_results:
+                similarity = 1.0 - dist
+                if similarity >= floor:
+                    dense_hits.append((chunk, doc, similarity))
+            print(f"[RAG.RETRIEVE] Dense hits clearing floor ({floor}): {len(dense_hits)}")
+
+            # 4. Sparse Retrieval (exact keyword search)
+            stopwords = {"what", "how", "when", "where", "who", "why", "the", "and", "for", "you", "that", "this", "with", "are", "can", "our", "your"}
+            keywords = [w.lower() for w in re.findall(r"\b\w{3,}\b", question) if w.lower() not in stopwords]
+            
+            sparse_hits = []
+            if keywords:
+                print(f"[RAG.RETRIEVE] Sparse search keywords: {keywords}")
+                conditions = []
+                for kw in keywords:
+                    conditions.append(DocumentChunk.text.ilike(f"%{kw}%"))
+                
+                sparse_stmt = (
+                    select(DocumentChunk, Document)
+                    .join(Document, DocumentChunk.doc_id == Document.id)
+                    .where(Document.workspace_id == workspace_id)
+                    .where(
+                        or_(
+                            Document.visibility.in_(non_private_visibilities),
+                            and_(
+                                Document.visibility == "private",
+                                Document.uploader_id == user_id
+                            )
+                        )
+                    )
+                    .where(or_(*conditions))
+                    .limit(20)
+                )
+                sparse_results = session.exec(sparse_stmt).all()
+                for chunk, doc in sparse_results:
+                    match_count = sum(1 for kw in keywords if kw in chunk.text.lower())
+                    score = match_count / len(keywords)
+                    sparse_hits.append((chunk, doc, score))
+                
+                sparse_hits.sort(key=lambda x: x[2], reverse=True)
+                print(f"[RAG.RETRIEVE] Sparse search returned {len(sparse_hits)} raw hits.")
+
+            # 5. Reciprocal Rank Fusion (RRF)
+            rrf_scores = {}
+            chunk_mapping = {}  # chunk_id -> (chunk, doc, dense_similarity)
+
+            # Rank in dense
+            for rank, (chunk, doc, similarity) in enumerate(dense_hits, start=1):
+                chunk_mapping[chunk.id] = (chunk, doc, similarity)
+                rrf_scores[chunk.id] = rrf_scores.get(chunk.id, 0.0) + (1.0 / (60.0 + rank))
+
+            # Rank in sparse
+            for rank, (chunk, doc, score) in enumerate(sparse_hits[:15], start=1):
+                if chunk.id not in chunk_mapping:
+                    chunk_mapping[chunk.id] = (chunk, doc, 0.0)
+                rrf_scores[chunk.id] = rrf_scores.get(chunk.id, 0.0) + (1.0 / (60.0 + rank))
+
+            # Sort candidate chunks by RRF score descending
+            sorted_chunk_ids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
+            candidate_chunks = []
+            for cid in sorted_chunk_ids[:15]:
+                chunk, doc, similarity = chunk_mapping[cid]
+                candidate_chunks.append({
+                    "text": chunk.text,
+                    "similarity": similarity,
+                    "meta": {
+                        "doc_id": chunk.doc_id,
+                        "workspace_id": doc.workspace_id,
+                        "uploader_id": doc.uploader_id,
+                        "source": doc.source,
+                        "loc": chunk.loc,
+                        "visibility": doc.visibility,
+                        "parent_text": getattr(chunk, "parent_text", "")
+                    }
+                })
+
+            print(f"[RAG.RETRIEVE] Combined candidates after RRF: {len(candidate_chunks)}")
+
+            # 6. FlashRank Reranking
+            filtered_hits = rerank_chunks(expanded_question, candidate_chunks, k=k)
+            print(f"[RAG.RETRIEVE] Reranking returned top {len(filtered_hits)} hits.")
+
+            # 7. Graph RAG enhancement (keeping existing logic exactly)
             hit_doc_ids = list(set(h["meta"]["doc_id"] for h in filtered_hits))
             linked_doc_ids = set()
             if hit_doc_ids:
@@ -374,25 +669,63 @@ def retrieve(
                 print(f"[RAG.RETRIEVE] Linked doc IDs to retrieve context for: {list(linked_doc_ids)}")
 
             if linked_doc_ids:
-                linked_query = (
-                    select(DocumentChunk, Document, distance_expr.label("distance"))
-                    .join(Document, DocumentChunk.doc_id == Document.id)
-                    .where(Document.workspace_id == workspace_id)
-                    .where(Document.id.in_(list(linked_doc_ids)))
-                    .where(
-                        or_(
-                            Document.visibility.in_(non_private_visibilities),
-                            and_(
-                                Document.visibility == "private",
-                                Document.uploader_id == user_id
+                if is_sqlite:
+                    # SQLite path: Fetch all chunks for linked documents, calculate similarity locally, take top 2
+                    linked_stmt = (
+                        select(DocumentChunk, Document)
+                        .join(Document, DocumentChunk.doc_id == Document.id)
+                        .where(Document.workspace_id == workspace_id)
+                        .where(Document.id.in_(list(linked_doc_ids)))
+                        .where(
+                            or_(
+                                Document.visibility.in_(non_private_visibilities),
+                                and_(
+                                    Document.visibility == "private",
+                                    Document.uploader_id == user_id
+                                )
                             )
                         )
                     )
-                    .order_by("distance")
-                    .limit(2)
-                )
-                linked_results = session.exec(linked_query).all()
-                print(f"[RAG.RETRIEVE] Graph RAG retrieved {len(linked_results)} linked hits.")
+                    all_linked = session.exec(linked_stmt).all()
+                    linked_results = []
+                    if all_linked:
+                        chunk_embeddings = np.array([c.embedding for c, _ in all_linked], dtype=np.float32)
+                        norms = np.linalg.norm(chunk_embeddings, axis=1, keepdims=True)
+                        norms[norms == 0] = 1.0
+                        chunk_embeddings = chunk_embeddings / norms
+                        
+                        q_norm = np.linalg.norm(q_emb)
+                        q_norm = q_norm if q_norm > 0 else 1.0
+                        q_normalized = q_emb / q_norm
+                        
+                        similarities = chunk_embeddings @ q_normalized
+                        for idx, (chunk, doc) in enumerate(all_linked):
+                            similarity = float(similarities[idx])
+                            linked_results.append((chunk, doc, 1.0 - similarity))
+                        linked_results.sort(key=lambda x: x[2])
+                        linked_results = linked_results[:2]
+                    print(f"[RAG.RETRIEVE] SQLite Graph RAG retrieved {len(linked_results)} linked hits.")
+                else:
+                    # Postgres path: use pgvector <=> cosine_distance
+                    linked_query = (
+                        select(DocumentChunk, Document, distance_expr.label("distance"))
+                        .join(Document, DocumentChunk.doc_id == Document.id)
+                        .where(Document.workspace_id == workspace_id)
+                        .where(Document.id.in_(list(linked_doc_ids)))
+                        .where(
+                            or_(
+                                Document.visibility.in_(non_private_visibilities),
+                                and_(
+                                    Document.visibility == "private",
+                                    Document.uploader_id == user_id
+                                )
+                            )
+                        )
+                        .order_by("distance")
+                        .limit(2)
+                    )
+                    linked_results = session.exec(linked_query).all()
+                    print(f"[RAG.RETRIEVE] Postgres Graph RAG retrieved {len(linked_results)} linked hits.")
                 for chunk, doc, dist in linked_results:
                     similarity = 1.0 - dist
                     print(f"[RAG.RETRIEVE] Linked Hit: doc_id={doc.id}, source={doc.source}, similarity={similarity:.4f}")
@@ -409,11 +742,34 @@ def retrieve(
                                 "source": doc.source,
                                 "loc": chunk.loc,
                                 "visibility": doc.visibility,
-                                "is_linked_context": True
+                                "is_linked_context": True,
+                                "parent_text": getattr(chunk, "parent_text", "")
                             }
                         })
             
-            return filtered_hits
+            # Map child text to parent text where parent text is available
+            for h in filtered_hits:
+                p_text = h["meta"].get("parent_text", "")
+                if p_text:
+                    h["text"] = p_text
+
+            # De-duplicate sentences across all retrieved chunks to prevent redundant context and machine-gun citations
+            seen_sentences = set()
+            deduped_hits = []
+            for h in filtered_hits:
+                chunk_sents = [s.strip() for s in _SENT.split(h["text"]) if s.strip()]
+                new_sents = []
+                for sent in chunk_sents:
+                    sent_norm = re.sub(r"\s+", " ", sent.lower()).strip()
+                    if sent_norm not in seen_sentences:
+                        new_sents.append(sent)
+                        seen_sentences.add(sent_norm)
+                if new_sents:
+                    h["text"] = " ".join(new_sents)
+                    deduped_hits.append(h)
+                    
+            print(f"[RAG.RETRIEVE] De-duplicated hits from {len(filtered_hits)} down to {len(deduped_hits)}.")
+            return deduped_hits
     except Exception as e:
         print(f"[RAG.RETRIEVE] ERROR during retrieval query: {e}")
         import traceback
