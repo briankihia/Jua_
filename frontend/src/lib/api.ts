@@ -29,7 +29,7 @@ async function handle(res: Response) {
 
 export const api = {
   getCompanies: () => fetch(`${BASE}/auth/companies`).then(handle),
-  signup: (body: { name: string; email: string; password: string; workspace_id: number }) =>
+  signup: (body: { name: string; email: string; password: string; workspace_id: number; department_id?: number }) =>
     fetch(`${BASE}/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -51,7 +51,7 @@ export const api = {
     fetch(`${BASE}/admin/workspace/analytics`, { headers: headers() }).then(handle),
 
   getWorkspaceUsers: () => fetch(`${BASE}/admin/users`, { headers: headers() }).then(handle),
-  updateWorkspaceUser: (userId: number, body: { name: string; role: string; status: string }) =>
+  updateWorkspaceUser: (userId: number, body: { name: string; role: string; status: string; department_id?: number | null }) =>
     fetch(`${BASE}/admin/users/${userId}`, {
       method: "PUT",
       headers: headers({ "Content-Type": "application/json" }),
@@ -63,30 +63,30 @@ export const api = {
     const url = threadId ? `${BASE}/history?thread_id=${encodeURIComponent(threadId)}` : `${BASE}/history`;
     return fetch(url, { headers: headers() }).then(handle);
   },
-  query: (question: string, isPrivate: boolean, threadId?: string) =>
+  query: (question: string, isPrivate: boolean, threadId?: string, scope?: string) =>
     fetch(`${BASE}/query`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ question, is_private: isPrivate, thread_id: threadId }),
+      body: JSON.stringify({ question, is_private: isPrivate, thread_id: threadId, scope }),
     }).then(handle),
-  queryStream: (question: string, isPrivate: boolean, threadId?: string) =>
+  queryStream: (question: string, isPrivate: boolean, threadId?: string, scope?: string) =>
     fetch(`${BASE}/query/stream`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ question, is_private: isPrivate, thread_id: threadId }),
+      body: JSON.stringify({ question, is_private: isPrivate, thread_id: threadId, scope }),
     }),
   threads: () => fetch(`${BASE}/threads`, { headers: headers() }).then(handle),
   ingest: (form: FormData) =>
     fetch(`${BASE}/ingest`, { method: "POST", headers: headers(), body: form }).then(handle),
   documents: () => fetch(`${BASE}/documents`, { headers: headers() }).then(handle),
   getDocument: (id: number) => fetch(`${BASE}/documents/${id}`, { headers: headers() }).then(handle),
-  createDoc: (body: { source: string; content: string; visibility: string; is_personal: boolean; participants: string }) =>
+  createDoc: (body: { source: string; content: string; visibility: string; is_personal: boolean; participants: string; department_id?: number | null }) =>
     fetch(`${BASE}/documents`, {
       method: "POST",
       headers: headers({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
     }).then(handle),
-  updateDocText: (id: number, body: { content: string; visibility: string; is_personal: boolean; participants: string }) =>
+  updateDocText: (id: number, body: { content: string; visibility: string; is_personal: boolean; participants: string; department_id?: number | null }) =>
     fetch(`${BASE}/documents/${id}`, {
       method: "PUT",
       headers: headers({ "Content-Type": "application/json" }),
@@ -108,6 +108,13 @@ export const api = {
       body: JSON.stringify({ tx_hash }),
     }).then(handle),
   graph: () => fetch(`${BASE}/documents/graph`, { headers: headers() }).then(handle),
+  getDepartments: () => fetch(`${BASE}/departments`, { headers: headers() }).then(handle),
+  createDepartment: (name: string) =>
+    fetch(`${BASE}/departments`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ name }),
+    }).then(handle),
   getTiers: () => fetch(`${BASE}/admin/tiers`, { headers: headers() }).then(handle),
   superAdmin: {
     getWorkspaces: () => fetch(`${BASE}/super-admin/workspaces`, { headers: headers() }).then(handle),

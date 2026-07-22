@@ -21,7 +21,7 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig
+from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -43,6 +43,8 @@ from .schemas import (
     AgentApiKeyCreate,
     AgentApiKeyResponse,
     WebhookSubscriptionCreate,
+    DepartmentCreate,
+    DepartmentResponse,
     TierConfigResponse,
     TierConfigUpdate,
 )
@@ -303,7 +305,7 @@ def _auth_payload(s, user: User) -> AuthResponse:
     remaining = max(0, ws.monthly_query_limit - used)
     return AuthResponse(
         token=create_token(user.id),
-        user={"id": user.id, "name": user.name, "role": user.role, "email": user.email},
+        user={"id": user.id, "name": user.name, "role": user.role, "email": user.email, "department_id": user.department_id},
         workspace={"id": ws.id, "name": ws.name, "tier": ws.tier},
         credits_remaining=remaining,
     )
@@ -358,6 +360,7 @@ def signup(req: SignupRequest):
             password_hash=hash_password(req.password),
             role=role,
             status=status,
+            department_id=req.department_id,
         )
         s.add(user)
         s.commit()
@@ -402,7 +405,14 @@ def me(user: User = Depends(current_user)):
         remaining = max(0, ws.monthly_query_limit - used)
         current_users_count = len(s.exec(select(User).where(User.workspace_id == ws.id)).all())
         payload = {
-            "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email, "workspace_id": user.workspace_id},
+            "user": {
+                "id": user.id,
+                "name": user.name,
+                "role": user.role,
+                "email": user.email,
+                "workspace_id": user.workspace_id,
+                "department_id": user.department_id,
+            },
             "workspace": {
                 "id": ws.id, 
                 "name": ws.name, 
@@ -494,9 +504,10 @@ async def ingest(
     visibility: str = Form("private"),
     is_personal: bool = Form(False),
     participants: str = Form(""),
+    department_id: Optional[int] = Form(None),
     user: User = Depends(current_user),
 ):
-    if visibility not in ("private", "management", "workspace"):
+    if visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
     raw = await file.read()
     
@@ -512,6 +523,20 @@ async def ingest(
     visibility = fm.get("visibility", visibility)
     is_personal = bool(fm.get("is_personal", is_personal))
     participants = str(fm.get("participants", participants))
+    if "department_id" in fm:
+        try:
+            department_id = int(fm["department_id"])
+        except ValueError:
+            pass
+
+    if visibility == "department":
+        if department_id is None:
+            if user.department_id is not None:
+                department_id = user.department_id
+            else:
+                raise HTTPException(400, "User must belong to a department to upload with department visibility.")
+        elif user.role not in ("admin", "management") and department_id != user.department_id:
+            raise HTTPException(403, "Members can only upload documents to their own department.")
     
     segments = rag.extract_segments(file.filename, raw)
     if not segments:
@@ -538,6 +563,7 @@ async def ingest(
             participants=participants,
             content=full_text,
             content_hash=doc_hash,
+            department_id=department_id,
         )
         s.add(doc)
         s.commit()
@@ -565,6 +591,7 @@ async def ingest(
                 "visibility": doc.visibility,
                 "is_personal": doc.is_personal,
                 "participants": participants,
+                "department_id": doc.department_id,
             }
         )
 
@@ -592,6 +619,8 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         # "go talk to X" nudge; public answers are held to the stricter floor below.
         hits = rag.retrieve(
             req.question, user.workspace_id, user.id, non_private,
+            user_department_id=user.department_id,
+            search_scope=req.scope,
             k=5, min_similarity=settings.pii_min_similarity,
         )
 
@@ -712,6 +741,8 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             non_private = [v for v in allowed_visibilities(user) if v != "private"]
             hits = rag.retrieve(
                 req.question, user.workspace_id, user.id, non_private,
+                user_department_id=user.department_id,
+                search_scope=req.scope,
                 k=5, min_similarity=settings.pii_min_similarity,
             )
             public_hits = [
@@ -1016,8 +1047,10 @@ def _can_see_doc(user: User, d: Document) -> bool:
         return True
     if d.visibility == "workspace":
         return True
-    if d.visibility == "management" and user.role == "management":
-        return True
+    if d.visibility == "management":
+        return user.role == "management"
+    if d.visibility == "department":
+        return user.role == "management" or (d.department_id == user.department_id and user.department_id is not None)
     return d.visibility == "private" and d.uploader_id == user.id
 
 
@@ -1047,9 +1080,40 @@ def list_documents(user: User = Depends(current_user)):
                     "uploader": names.get(d.uploader_id, "?"),
                     "mine": d.uploader_id == user.id,
                     "chunks": d.n_chunks,
+                    "department_id": d.department_id,
                 })
         print(f"[DOCS.LIST] Returning {len(result)} visible documents to client.")
         return result
+
+
+@app.get("/departments", response_model=list[DepartmentResponse])
+def list_departments(user: User = Depends(current_user)):
+    with get_session() as s:
+        depts = s.exec(
+            select(Department).where(Department.workspace_id == user.workspace_id)
+        ).all()
+        return depts
+
+
+@app.post("/departments", response_model=DepartmentResponse)
+def create_department(body: DepartmentCreate, user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Admin or Management role required.")
+    with get_session() as s:
+        existing = s.exec(
+            select(Department).where(
+                Department.workspace_id == user.workspace_id,
+                Department.name == body.name
+            )
+        ).first()
+        if existing:
+            raise HTTPException(400, "Department already exists.")
+            
+        dept = Department(workspace_id=user.workspace_id, name=body.name)
+        s.add(dept)
+        s.commit()
+        s.refresh(dept)
+        return dept
 
 
 def _require_admin(user: User) -> None:
@@ -1060,13 +1124,18 @@ def _require_admin(user: User) -> None:
 @app.patch("/documents/{doc_id}")
 def update_document(doc_id: int, body: VisibilityUpdate, user: User = Depends(current_user)):
     _require_admin(user)
-    if body.visibility not in ("private", "management", "workspace"):
+    if body.visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
     with get_session() as s:
         doc = s.get(Document, doc_id)
         if not doc or doc.workspace_id != user.workspace_id:
             raise HTTPException(404, "Document not found.")
         doc.visibility = body.visibility
+        if body.visibility == "department" and doc.department_id is None:
+            if user.department_id is not None:
+                doc.department_id = user.department_id
+            else:
+                raise HTTPException(400, "User must have a department to update visibility to department.")
         s.add(doc)
         s.commit()
         rag.update_visibility(doc_id, body.visibility)
@@ -1173,6 +1242,7 @@ def get_workspace_users(user: User = Depends(current_user)):
                 "role": u.role,
                 "status": u.status,
                 "wallet_address": u.wallet_address,
+                "department_id": u.department_id,
                 "created_at": u.created_at.isoformat() if u.created_at else None,
             }
             for u in users
@@ -1202,9 +1272,15 @@ def update_workspace_user(target_user_id: int, body: UserUpdate, user: User = De
         if body.status not in ("active", "suspended", "pending_approval"):
             raise HTTPException(400, f"Invalid status: {body.status}")
             
+        if body.department_id is not None:
+            dept = s.get(Department, body.department_id)
+            if not dept or dept.workspace_id != user.workspace_id:
+                raise HTTPException(400, "Invalid department ID.")
+
         target.name = body.name
         target.role = body.role
         target.status = body.status
+        target.department_id = body.department_id
         s.add(target)
         s.commit()
         s.refresh(target)
@@ -1212,7 +1288,8 @@ def update_workspace_user(target_user_id: int, body: UserUpdate, user: User = De
             "id": target.id,
             "name": target.name,
             "role": target.role,
-            "status": target.status
+            "status": target.status,
+            "department_id": target.department_id,
         }
 
 
@@ -1260,13 +1337,14 @@ def get_document(doc_id: int, user: User = Depends(current_user)):
             "is_personal": doc.is_personal,
             "participants": doc.participants,
             "mine": doc.uploader_id == user.id,
+            "department_id": doc.department_id,
         }
 
 
 @app.post("/documents")
 def create_document(body: DocumentCreate, user: User = Depends(current_user)):
     check_agent_scope(user, "write")
-    if body.visibility not in ("private", "management", "workspace"):
+    if body.visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
         
     with get_session() as s:
@@ -1276,6 +1354,22 @@ def create_document(body: DocumentCreate, user: User = Depends(current_user)):
         is_personal = bool(fm.get("is_personal", body.is_personal))
         participants = str(fm.get("participants", body.participants))
         
+        department_id = body.department_id
+        if "department_id" in fm:
+            try:
+                department_id = int(fm["department_id"])
+            except ValueError:
+                pass
+
+        if visibility == "department":
+            if department_id is None:
+                if user.department_id is not None:
+                    department_id = user.department_id
+                else:
+                    raise HTTPException(400, "User must belong to a department to upload with department visibility.")
+            elif user.role not in ("admin", "management") and department_id != user.department_id:
+                raise HTTPException(403, "Members can only upload documents to their own department.")
+
         doc = Document(
             workspace_id=user.workspace_id,
             uploader_id=user.id,
@@ -1283,7 +1377,8 @@ def create_document(body: DocumentCreate, user: User = Depends(current_user)):
             visibility=visibility,
             is_personal=is_personal,
             participants=participants,
-            content=body.content
+            content=body.content,
+            department_id=department_id,
         )
         s.add(doc)
         s.commit()
@@ -1328,10 +1423,27 @@ def edit_document(doc_id: int, body: DocumentUpdate, user: User = Depends(curren
         is_personal = bool(fm.get("is_personal", body.is_personal))
         participants = str(fm.get("participants", body.participants))
         
+        department_id = body.department_id
+        if "department_id" in fm:
+            try:
+                department_id = int(fm["department_id"])
+            except ValueError:
+                pass
+
+        if visibility == "department":
+            if department_id is None:
+                if user.department_id is not None:
+                    department_id = user.department_id
+                else:
+                    raise HTTPException(400, "User must belong to a department to upload with department visibility.")
+            elif user.role not in ("admin", "management") and department_id != user.department_id:
+                raise HTTPException(403, "Members can only upload documents to their own department.")
+
         doc.content = body.content
         doc.visibility = visibility
         doc.is_personal = is_personal
         doc.participants = participants
+        doc.department_id = department_id
         s.add(doc)
         s.commit()
         

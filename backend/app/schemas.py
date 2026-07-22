@@ -7,6 +7,7 @@ class QueryRequest(BaseModel):
     question: str
     is_private: bool = False
     thread_id: Optional[str] = None
+    scope: Optional[str] = "workspace"
 
 
 class Source(BaseModel):
@@ -43,6 +44,7 @@ class SignupRequest(BaseModel):
     email: str
     password: str
     workspace_id: int
+    department_id: Optional[int] = None
 
 
 class LoginRequest(BaseModel):
@@ -63,6 +65,7 @@ class DocumentCreate(BaseModel):
     visibility: str = "private"
     is_personal: bool = False
     participants: str = ""
+    department_id: Optional[int] = None
 
 
 class DocumentUpdate(BaseModel):
@@ -70,6 +73,7 @@ class DocumentUpdate(BaseModel):
     visibility: str = "private"
     is_personal: bool = False
     participants: str = ""
+    department_id: Optional[int] = None
 
 
 class SyncFile(BaseModel):
@@ -110,6 +114,17 @@ class UserUpdate(BaseModel):
     name: str
     role: str
     status: str
+    department_id: Optional[int] = None
+
+
+class DepartmentCreate(BaseModel):
+    name: str
+
+
+class DepartmentResponse(BaseModel):
+    id: int
+    workspace_id: int
+    name: str
 
 
 class AgentApiKeyCreate(BaseModel):

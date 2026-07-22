@@ -5,7 +5,7 @@ import Homepage from "./Homepage";
 
 type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
 type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
-type Me = { id: number; name: string; role: string; email: string; workspace_id?: number };
+type Me = { id: number; name: string; role: string; email: string; workspace_id?: number; department_id?: number | null };
 type Thread = { id: string; title: string; created_at: string };
 type Doc = {
   id: number;
@@ -16,6 +16,7 @@ type Doc = {
   uploader: string;
   mine: boolean;
   chunks: number;
+  department_id?: number | null;
 };
 
 type AgentApiKeyResponse = {
@@ -320,6 +321,10 @@ function ChatApp({
   const [wallet, setWallet] = useState("");
   const [docVersion, setDocVersion] = useState(0);
   const [isPrivate, setIsPrivate] = useState(false);
+  const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
+  const [searchScope, setSearchScope] = useState("workspace");
+  const [uploadDeptId, setUploadDeptId] = useState<number | "">("");
+  const [newDeptName, setNewDeptName] = useState("");
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
@@ -337,6 +342,15 @@ function ChatApp({
       setThreads(list);
     } catch (e: any) {
       console.error("Failed to fetch threads:", e);
+    }
+  }
+
+  async function fetchDepartments() {
+    try {
+      const list = await api.getDepartments();
+      setDepartments(list);
+    } catch (e: any) {
+      console.error("Failed to fetch departments:", e);
     }
   }
 
@@ -377,6 +391,7 @@ function ChatApp({
 
   useEffect(() => {
     fetchThreads();
+    fetchDepartments();
     setActiveThreadId(null);
   }, [me.id]);
 
@@ -399,7 +414,7 @@ function ChatApp({
     setMessages((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "" }]);
     setQuestion("");
     try {
-      const res = await api.queryStream(q, isPrivate, activeThreadId || undefined);
+      const res = await api.queryStream(q, isPrivate, activeThreadId || undefined, searchScope);
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Request failed (${res.status})`);
@@ -696,17 +711,47 @@ function ChatApp({
                     {asking ? "…" : "Ask"}
                   </button>
                 </div>
-                <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
-                  <input
-                    type="checkbox"
-                    id="private-chat-toggle"
-                    checked={isPrivate}
-                    onChange={(e) => setIsPrivate(e.target.checked)}
-                    style={{ cursor: "pointer" }}
-                  />
-                  <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
-                    Keep this query private (do not share research with peers)
-                  </label>
+                <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, fontSize: 13, color: "#666" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="checkbox"
+                      id="private-chat-toggle"
+                      checked={isPrivate}
+                      onChange={(e) => setIsPrivate(e.target.checked)}
+                      style={{ cursor: "pointer" }}
+                    />
+                    <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
+                      Keep this query private (do not share research with peers)
+                    </label>
+                  </div>
+                  {me && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ fontSize: 13, color: "#666" }}>Search scope:</span>
+                      <select
+                        value={searchScope}
+                        onChange={(e) => setSearchScope(e.target.value)}
+                        style={{
+                          padding: "2px 6px",
+                          fontSize: 12,
+                          borderRadius: 4,
+                          border: "1px solid var(--border)",
+                          background: "var(--bg-card)",
+                          color: "var(--text-main)",
+                          outline: "none",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <option value="workspace">🌐 Entire Workspace</option>
+                        {(() => {
+                          const myDeptName = departments.find(d => d.id === me.department_id)?.name;
+                          return myDeptName ? (
+                            <option value="department">📁 {myDeptName} Department</option>
+                          ) : null;
+                        })()}
+                        <option value="private">🔒 My Private Space</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
                 {error && <div className="err">{error}</div>}
               </div>
@@ -716,7 +761,7 @@ function ChatApp({
 
         {activeView === "docs" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-            <UploadPanel onDone={() => setDocVersion((v) => v + 1)} />
+            <UploadPanel departments={departments} me={me} onDone={() => setDocVersion((v) => v + 1)} />
             <DocumentsPanel
               me={me}
               version={docVersion}
@@ -751,7 +796,7 @@ function ChatApp({
                 📊 View Company Analytics
               </button>
             </div>
-            <WorkspaceUsersPanel currentUserId={me.id} />
+            <WorkspaceUsersPanel currentUserId={me.id} departments={departments} fetchDepartments={fetchDepartments} />
             {showAnalytics && (
               <WorkspaceAnalyticsDrawer
                 workspaceId={me.workspace_id || 0}
@@ -781,6 +826,8 @@ function ChatApp({
             <button className="modal-close" onClick={() => setEditingDocId(null)}>×</button>
             <DocumentEditor
               docId={editingDocId}
+              departments={departments}
+              me={me}
               onClose={() => setEditingDocId(null)}
               onSaved={() => setDocVersion((v) => v + 1)}
             />
@@ -802,9 +849,10 @@ function Typing() {
 }
 
 // ========================================================= UploadPanel ===
-function UploadPanel({ onDone }: { onDone: () => void }) {
+function UploadPanel({ departments, me, onDone }: { departments: { id: number; name: string }[]; me: Me; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [visibility, setVisibility] = useState("private");
+  const [departmentId, setDepartmentId] = useState<number | "">(me.department_id || "");
   const [isPersonal, setIsPersonal] = useState(false);
   const [participants, setParticipants] = useState("");
   const [busy, setBusy] = useState(false);
@@ -818,6 +866,9 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("visibility", visibility);
+      if (visibility === "department" && departmentId) {
+        fd.append("department_id", String(departmentId));
+      }
       fd.append("is_personal", String(isPersonal));
       fd.append("participants", participants);
       const fname = file.name;
@@ -849,8 +900,36 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
           <option value="private">Private (just me)</option>
           <option value="management">Management</option>
           <option value="workspace">Whole workspace</option>
+          <option value="department">Department specific</option>
         </select>
       </div>
+      {visibility === "department" && (
+        <div className="field">
+          <label>Department</label>
+          {me.role === "admin" || me.role === "management" ? (
+            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">-- Select Department --</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div style={{
+              padding: "8px 12px",
+              borderRadius: 6,
+              border: "1px solid var(--border)",
+              background: "rgba(255, 255, 255, 0.05)",
+              fontSize: 13,
+              fontWeight: 600,
+              color: "var(--text-main)"
+            }}>
+              📁 {departments.find((d) => d.id === me.department_id)?.name || "Unassigned"}
+            </div>
+          )}
+        </div>
+      )}
       <div className="field">
         <label className="row">
           <input type="checkbox" checked={isPersonal} onChange={(e) => setIsPersonal(e.target.checked)} />
@@ -2103,9 +2182,18 @@ interface WorkspaceUser {
   status: string;
   wallet_address: string;
   created_at: string | null;
+  department_id?: number | null;
 }
 
-function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
+function WorkspaceUsersPanel({
+  currentUserId,
+  departments,
+  fetchDepartments,
+}: {
+  currentUserId: number;
+  departments: { id: number; name: string }[];
+  fetchDepartments: () => Promise<void>;
+}) {
   const [users, setUsers] = useState<WorkspaceUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -2116,7 +2204,12 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
   const [editUserName, setEditUserName] = useState("");
   const [editUserRole, setEditUserRole] = useState("");
   const [editUserStatus, setEditUserStatus] = useState("");
+  const [editUserDeptId, setEditUserDeptId] = useState<number | "">("");
   const [savingUser, setSavingUser] = useState(false);
+
+  // Department creation state
+  const [newDeptName, setNewDeptName] = useState("");
+  const [creatingDept, setCreatingDept] = useState(false);
 
   // Approval actions state
   const [busyActionId, setBusyActionId] = useState<number | null>(null);
@@ -2196,6 +2289,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
         name: editUserName.trim(),
         role: editUserRole,
         status: editUserStatus,
+        department_id: editUserDeptId ? Number(editUserDeptId) : null,
       });
       setSuccess(`Updated details for "${editUserName}" successfully!`);
       setEditingUser(null);
@@ -2212,6 +2306,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
     setEditUserName(u.name);
     setEditUserRole(u.role);
     setEditUserStatus(u.status);
+    setEditUserDeptId(u.department_id || "");
     setError("");
     setSuccess("");
   }
@@ -2230,6 +2325,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
         name: u.name,
         role: u.role,
         status: newStatus,
+        department_id: u.department_id,
       });
       setSuccess(`Account for "${u.name}" has been ${newStatus === "suspended" ? "suspended" : "activated"}!`);
       await load();
@@ -2237,6 +2333,23 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
       setError(`Failed to update user status: ${e.message}`);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateDept() {
+    if (!newDeptName.trim()) return;
+    setCreatingDept(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.createDepartment(newDeptName.trim());
+      setSuccess(`Department "${newDeptName.trim()}" created successfully ✓`);
+      setNewDeptName("");
+      await fetchDepartments();
+    } catch (e: any) {
+      setError(`Failed to create department: ${e.message}`);
+    } finally {
+      setCreatingDept(false);
     }
   }
 
@@ -2289,6 +2402,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
               <tr>
                 <th>Name</th>
                 <th>Email</th>
+                <th>Department</th>
                 <th>Role</th>
                 <th>Status</th>
                 <th style={{ textAlign: "right" }}>Actions</th>
@@ -2298,10 +2412,12 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
               {activeOrSuspendedUsers.map((u) => {
                 const isSelf = u.id === currentUserId;
                 const isSuspended = u.status === "suspended";
+                const userDept = departments.find(d => d.id === u.department_id)?.name || "None";
                 return (
                   <tr key={u.id}>
                     <td style={{ fontWeight: 600 }}>{u.name} {isSelf && <span style={{ color: "var(--muted)", fontWeight: "normal", fontSize: 11 }}>(you)</span>}</td>
                     <td style={{ fontSize: 13, color: "var(--muted)" }}>{u.email}</td>
+                    <td style={{ fontSize: 13, fontWeight: u.department_id ? 600 : "normal" }}>📁 {userDept}</td>
                     <td>
                       <span className={`badge tier-${u.role === "admin" ? "org" : u.role === "management" ? "pro" : "free"}`}>
                         {u.role}
@@ -2352,6 +2468,42 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
         )}
       </div>
 
+      {/* 3. Department Management */}
+      <div className="panel">
+        <h3>Department Management</h3>
+        <div style={{ display: "flex", gap: 10, marginBottom: 15 }}>
+          <input
+            type="text"
+            placeholder="e.g. Sales, Legal, Operations"
+            value={newDeptName}
+            onChange={(e) => setNewDeptName(e.target.value)}
+            style={{ flex: 1 }}
+            disabled={creatingDept}
+          />
+          <button
+            onClick={handleCreateDept}
+            disabled={!newDeptName.trim() || creatingDept}
+            style={{ height: "auto" }}
+          >
+            {creatingDept ? "Creating…" : "Create Department"}
+          </button>
+        </div>
+        <div>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Workspace Departments:</span>
+          {departments.length === 0 ? (
+            <div className="hint" style={{ marginTop: 6 }}>No departments defined yet.</div>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+              {departments.map((d) => (
+                <span key={d.id} className="badge tier-free" style={{ padding: "4px 10px", fontSize: 12 }}>
+                  📁 {d.name}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {error && <div className="err" style={{ padding: "10px 14px", borderRadius: 8 }}>{error}</div>}
       {success && <div className="ok" style={{ padding: "10px 14px", borderRadius: 8 }}>{success}</div>}
 
@@ -2384,6 +2536,21 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
                   <option value="member">Member (read only/personal upload)</option>
                   <option value="management">Management (leads/managers)</option>
                   <option value="admin">Workspace Admin (full settings/approvals)</option>
+                </select>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Department</label>
+                <select
+                  value={editUserDeptId}
+                  onChange={(e) => setEditUserDeptId(e.target.value ? Number(e.target.value) : "")}
+                >
+                  <option value="">No Department</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -2578,16 +2745,21 @@ function DocumentGraph() {
 // ======================================================= DocumentEditor ===
 function DocumentEditor({
   docId,
+  departments,
+  me,
   onClose,
   onSaved,
 }: {
   docId: number | "new";
+  departments: { id: number; name: string }[];
+  me: Me;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [source, setSource] = useState("");
   const [content, setContent] = useState("");
   const [visibility, setVisibility] = useState("private");
+  const [departmentId, setDepartmentId] = useState<number | "">(me.department_id || "");
   const [isPersonal, setIsPersonal] = useState(false);
   const [participants, setParticipants] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2601,6 +2773,7 @@ function DocumentEditor({
           setSource(doc.source);
           setContent(doc.content);
           setVisibility(doc.visibility);
+          setDepartmentId(doc.department_id || "");
           setIsPersonal(doc.is_personal);
           setParticipants(doc.participants || "");
         })
@@ -2613,11 +2786,18 @@ function DocumentEditor({
     setErr("");
     setBusy(true);
     try {
+      const payload = {
+        content,
+        visibility,
+        is_personal: isPersonal,
+        participants,
+        department_id: visibility === "department" && departmentId ? Number(departmentId) : null,
+      };
       if (docId === "new") {
         if (!source.trim()) throw new Error("Please enter a filename.");
-        await api.createDoc({ source, content, visibility, is_personal: isPersonal, participants });
+        await api.createDoc({ source, ...payload });
       } else {
-        await api.updateDocText(docId, { content, visibility, is_personal: isPersonal, participants });
+        await api.updateDocText(docId, payload);
       }
       onSaved();
       onClose();
@@ -2635,10 +2815,10 @@ function DocumentEditor({
         <div className="field" style={{ marginBottom: 12 }}>
           <label>Filename (e.g. travel_policy.md)</label>
           <input
-            type="text"
-            placeholder="travel_policy.md"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
+              type="text"
+              placeholder="travel_policy.md"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
           />
         </div>
       )}
@@ -2677,8 +2857,38 @@ function DocumentEditor({
           <option value="private">Private (just me)</option>
           <option value="management">Management</option>
           <option value="workspace">Whole workspace</option>
+          <option value="department">Department specific</option>
         </select>
       </div>
+
+      {visibility === "department" && (
+        <div className="field" style={{ marginBottom: 12 }}>
+          <label>Department</label>
+          {me.role === "admin" || me.role === "management" ? (
+            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">-- Select Department --</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div style={{
+              padding: "8px 12px",
+              borderRadius: 6,
+              border: "1px solid var(--border)",
+              background: "rgba(255, 255, 255, 0.05)",
+              fontSize: 13,
+              fontWeight: 600,
+              color: "var(--text-main)"
+            }}>
+              📁 {departments.find((d) => d.id === departmentId)?.name || "Unassigned"}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="field" style={{ marginBottom: 12 }}>
         <label className="row">
           <input type="checkbox" checked={isPersonal} onChange={(e) => setIsPersonal(e.target.checked)} />
