@@ -1303,8 +1303,20 @@ def get_document_graph(user: User = Depends(current_user)):
         visible_docs = [d for d in docs if _can_see_doc(user, d)]
         visible_doc_ids = {d.id for d in visible_docs}
         
+        # Map department names
+        depts = s.exec(
+            select(Department).where(Department.workspace_id == user.workspace_id)
+        ).all()
+        dept_map = {dept.id: dept.name for dept in depts}
+        
         nodes = [
-            {"id": d.id, "label": d.source, "visibility": d.visibility}
+            {
+                "id": d.id,
+                "label": d.source,
+                "visibility": d.visibility,
+                "department_id": d.department_id,
+                "department_name": dept_map.get(d.department_id) if d.department_id else None
+            }
             for d in visible_docs
         ]
         
