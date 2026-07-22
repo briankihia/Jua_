@@ -12,7 +12,7 @@ def _now() -> datetime:
 
 
 # Roles: admin | management | member
-# Visibility: private | management | workspace
+# Visibility: private | management | workspace | department
 # Tier: free | pro | org
 
 
@@ -30,6 +30,12 @@ class Workspace(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
+class Department(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    name: str
+
+
 class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
@@ -39,6 +45,7 @@ class User(SQLModel, table=True):
     role: str = "member"
     wallet_address: str = ""
     status: str = "active"  # "active" or "pending_approval"
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -54,6 +61,7 @@ class Document(SQLModel, table=True):
     n_chunks: int = 0
     content: str = ""  # Raw document text for editing / syncing
     content_hash: str = Field(default="", index=True)
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
     created_at: datetime = Field(default_factory=_now)
 
 

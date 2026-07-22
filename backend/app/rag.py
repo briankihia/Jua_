@@ -480,6 +480,8 @@ def retrieve(
     workspace_id: int,
     user_id: int,
     non_private_visibilities: list[str],
+    user_department_id: int | None = None,
+    search_scope: str | None = "workspace",
     k: int = 5,
     min_similarity: float | None = None,
 ) -> list[dict]:
@@ -489,7 +491,7 @@ def retrieve(
     # 1. Acronym Expansion
     expanded_question = expand_acronyms(question)
     print(f"[RAG.RETRIEVE] Original Query: '{question}' | Expanded Query: '{expanded_question}'")
-    print(f"[RAG.RETRIEVE] workspace_id={workspace_id}, user_id={user_id}, non_private={non_private_visibilities}, floor={floor}")
+    print(f"[RAG.RETRIEVE] workspace_id={workspace_id}, user_id={user_id}, non_private={non_private_visibilities}, floor={floor}, dept={user_department_id}, scope={search_scope}")
 
     try:
         from .db import get_session
@@ -503,22 +505,45 @@ def retrieve(
         with get_session() as session:
             is_sqlite = session.bind.dialect.name == "sqlite"
             
+            # Build visibility clause
+            is_admin_or_management = "management" in non_private_visibilities
+            if is_admin_or_management:
+                visibility_clause = or_(
+                    Document.visibility.in_(non_private_visibilities + ["department"]),
+                    and_(
+                        Document.visibility == "private",
+                        Document.uploader_id == user_id
+                    )
+                )
+            else:
+                visibility_clause = or_(
+                    Document.visibility.in_(non_private_visibilities),
+                    and_(
+                        Document.visibility == "private",
+                        Document.uploader_id == user_id
+                    ),
+                    and_(
+                        Document.visibility == "department",
+                        Document.department_id == user_department_id,
+                        user_department_id != None
+                    )
+                )
+
             if is_sqlite:
                 # SQLite fallback: fetch all chunks and calculate similarity locally
                 query_stmt = (
                     select(DocumentChunk, Document)
                     .join(Document, DocumentChunk.doc_id == Document.id)
                     .where(Document.workspace_id == workspace_id)
-                    .where(
-                        or_(
-                            Document.visibility.in_(non_private_visibilities),
-                            and_(
-                                Document.visibility == "private",
-                                Document.uploader_id == user_id
-                            )
-                        )
-                    )
+                    .where(visibility_clause)
                 )
+                if search_scope == "department":
+                    if user_department_id is not None:
+                        query_stmt = query_stmt.where(Document.department_id == user_department_id)
+                    else:
+                        query_stmt = query_stmt.where(False)
+                elif search_scope == "private":
+                    query_stmt = query_stmt.where(Document.visibility == "private").where(Document.uploader_id == user_id)
                 all_results = session.exec(query_stmt).all()
                 dense_results = []
                 if all_results:
@@ -546,18 +571,16 @@ def retrieve(
                     select(DocumentChunk, Document, distance_expr.label("distance"))
                     .join(Document, DocumentChunk.doc_id == Document.id)
                     .where(Document.workspace_id == workspace_id)
-                    .where(
-                        or_(
-                            Document.visibility.in_(non_private_visibilities),
-                            and_(
-                                Document.visibility == "private",
-                                Document.uploader_id == user_id
-                            )
-                        )
-                    )
-                    .order_by("distance")
-                    .limit(15)
+                    .where(visibility_clause)
                 )
+                if search_scope == "department":
+                    if user_department_id is not None:
+                        dense_stmt = dense_stmt.where(Document.department_id == user_department_id)
+                    else:
+                        dense_stmt = dense_stmt.where(False)
+                elif search_scope == "private":
+                    dense_stmt = dense_stmt.where(Document.visibility == "private").where(Document.uploader_id == user_id)
+                dense_stmt = dense_stmt.order_by("distance").limit(15)
                 dense_results = session.exec(dense_stmt).all()
                 print(f"[RAG.RETRIEVE] Postgres dense search returned {len(dense_results)} raw hits.")
 
@@ -584,18 +607,16 @@ def retrieve(
                     select(DocumentChunk, Document)
                     .join(Document, DocumentChunk.doc_id == Document.id)
                     .where(Document.workspace_id == workspace_id)
-                    .where(
-                        or_(
-                            Document.visibility.in_(non_private_visibilities),
-                            and_(
-                                Document.visibility == "private",
-                                Document.uploader_id == user_id
-                            )
-                        )
-                    )
-                    .where(or_(*conditions))
-                    .limit(20)
+                    .where(visibility_clause)
                 )
+                if search_scope == "department":
+                    if user_department_id is not None:
+                        sparse_stmt = sparse_stmt.where(Document.department_id == user_department_id)
+                    else:
+                        sparse_stmt = sparse_stmt.where(False)
+                elif search_scope == "private":
+                    sparse_stmt = sparse_stmt.where(Document.visibility == "private").where(Document.uploader_id == user_id)
+                sparse_stmt = sparse_stmt.where(or_(*conditions)).limit(20)
                 sparse_results = session.exec(sparse_stmt).all()
                 for chunk, doc in sparse_results:
                     match_count = sum(1 for kw in keywords if kw in chunk.text.lower())

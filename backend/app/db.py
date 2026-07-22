@@ -15,6 +15,7 @@ from .models import (
     WebhookSubscription,
     TierConfig,
     DocumentChunk,
+    Department,
 )
 
 connect_args = {}
@@ -168,6 +169,30 @@ def init_db() -> None:
                 print(f"Migration error billing_cycle_end: {e}")
                 s.rollback()
 
+        # Check user.department_id
+        try:
+            s.execute(text('SELECT department_id FROM "user" LIMIT 1'))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text('ALTER TABLE "user" ADD COLUMN department_id INTEGER DEFAULT NULL'))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error user.department_id: {e}")
+                s.rollback()
+
+        # Check document.department_id
+        try:
+            s.execute(text("SELECT department_id FROM document LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document ADD COLUMN department_id INTEGER DEFAULT NULL"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error document.department_id: {e}")
+                s.rollback()
+
     _seed_demo()
 
 
@@ -201,6 +226,52 @@ def _seed_demo() -> None:
             for m in members:
                 s.add(m)
             s.commit()
+            jua = ws_jua
+
+        # Seed departments for Jua
+        finance = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "Finance")).first()
+        if not finance:
+            finance = Department(workspace_id=jua.id, name="Finance")
+            s.add(finance)
+        
+        hr = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "HR")).first()
+        if not hr:
+            hr = Department(workspace_id=jua.id, name="HR")
+            s.add(hr)
+
+        it = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "IT")).first()
+        if not it:
+            it = Department(workspace_id=jua.id, name="IT")
+            s.add(it)
+
+        engineering = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "Engineering")).first()
+        if not engineering:
+            engineering = Department(workspace_id=jua.id, name="Engineering")
+            s.add(engineering)
+
+        s.commit()
+        s.refresh(finance)
+        s.refresh(hr)
+        s.refresh(it)
+        s.refresh(engineering)
+
+        # Assign existing demo users to their respective departments
+        ceez = s.exec(select(User).where(User.email == "ceez@jua.co")).first()
+        if ceez and ceez.department_id is None:
+            ceez.department_id = finance.id
+            s.add(ceez)
+
+        felicity = s.exec(select(User).where(User.email == "felicity@jua.co")).first()
+        if felicity and felicity.department_id is None:
+            felicity.department_id = hr.id
+            s.add(felicity)
+
+        kyle = s.exec(select(User).where(User.email == "kyle@jua.co")).first()
+        if kyle and kyle.department_id is None:
+            kyle.department_id = it.id
+            s.add(kyle)
+
+        s.commit()
 
         # Check and seed Acme Corp
         acme = s.exec(select(Workspace).where(Workspace.name == "Acme Corp")).first()
