@@ -34,6 +34,8 @@ To support structured corporate access control and cut down search noise, Jua no
   2. **📁 My Department**: Pre-filters retrieval strictly to their department's docs, saving database resources and LLM context size.
   3. **🔒 My Private Space**: Restricts search exclusively to their private uploads/notes.
 * **Admin Controls**: Workspace Admins can create new departments and assign colleagues to departments in the **Workspace Admin** panel.
+* **Visual Knowledge Graph**: Documents are dynamically clustered in distinct spatial quadrants based on their visibility category and department, preventing overlapping or scattering. Department documents are colored Emerald Green (`#10B981`) on the graph. Hovering over a node displays a detailed tooltip showing the filename, visibility setting, and department scope, allowing teams to audit internal link networks within and across departments.
+
 
 ## Stack
 - **Backend**: FastAPI + SQLModel (SQLite), model2vec embeddings + a numpy vector

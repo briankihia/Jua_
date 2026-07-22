@@ -2589,13 +2589,24 @@ function WorkspaceUsersPanel({
 
 
 // ======================================================== DocumentGraph ===
-type GraphNode = { id: number; label: string; visibility: string; x: number; y: number; vx?: number; vy?: number };
+type GraphNode = {
+  id: number;
+  label: string;
+  visibility: string;
+  x: number;
+  y: number;
+  vx?: number;
+  vy?: number;
+  department_id?: number | null;
+  department_name?: string | null;
+};
 type GraphLink = { source: number; target: number };
 
 function DocumentGraph() {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [links, setLinks] = useState<GraphLink[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
 
   useEffect(() => {
     api.graph()
@@ -2622,7 +2633,8 @@ function DocumentGraph() {
       setNodes((prevNodes) => {
         const nextNodes = prevNodes.map((n) => ({ ...n, vx: 0, vy: 0 }));
 
-        // Repulsion
+        // Repulsion: Strong linear repulsion to prevent overlap
+        const minDist = 85;
         for (let i = 0; i < nextNodes.length; i++) {
           for (let j = i + 1; j < nextNodes.length; j++) {
             const n1 = nextNodes[i];
@@ -2630,8 +2642,8 @@ function DocumentGraph() {
             const dx = n2.x - n1.x;
             const dy = n2.y - n1.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            if (dist < 200) {
-              const force = 300 / (dist * dist);
+            if (dist < minDist) {
+              const force = (minDist - dist) * 0.25; // Linear spring push
               const fx = (dx / dist) * force;
               const fy = (dy / dist) * force;
               n1.vx -= fx;
@@ -2642,7 +2654,7 @@ function DocumentGraph() {
           }
         }
 
-        // Attraction
+        // Attraction along links: Keep connected documents close, but not squished
         links.forEach((link) => {
           const sourceNode = nextNodes.find((n) => n.id === link.source);
           const targetNode = nextNodes.find((n) => n.id === link.target);
@@ -2650,8 +2662,8 @@ function DocumentGraph() {
             const dx = targetNode.x - sourceNode.x;
             const dy = targetNode.y - sourceNode.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const targetDist = 90;
-            const k = 0.04;
+            const targetDist = 110; // Spaced out links
+            const k = 0.035;
             const force = (dist - targetDist) * k;
             const fx = (dx / dist) * force;
             const fy = (dy / dist) * force;
@@ -2662,15 +2674,47 @@ function DocumentGraph() {
           }
         });
 
-        // Center attraction / gravity
+        // Clustered gravity: Pull nodes toward their respective visibility/department quadrants
+        const uniqueDeptIds = Array.from(
+          new Set(
+            nextNodes
+              .map((n) => n.department_id)
+              .filter((id): id is number => id !== null && id !== undefined)
+          )
+        );
+
         nextNodes.forEach((n) => {
-          const dx = width / 2 - n.x;
-          const dy = height / 2 - n.y;
-          n.vx += dx * 0.005;
-          n.vy += dy * 0.005;
+          let targetX = width / 2;
+          let targetY = height / 2;
+
+          if (n.visibility === "private") {
+            // Cluster private notes in the top-left quadrant
+            targetX = width * 0.22;
+            targetY = height * 0.22;
+          } else if (n.visibility === "management") {
+            // Cluster management notes in the top-right quadrant
+            targetX = width * 0.78;
+            targetY = height * 0.22;
+          } else if (n.visibility === "department" && n.department_id !== null && n.department_id !== undefined) {
+            // Distribute departments in a circle around the center-top area
+            const deptIdx = uniqueDeptIds.indexOf(n.department_id);
+            const numDepts = uniqueDeptIds.length || 1;
+            const angle = (deptIdx / numDepts) * 2 * Math.PI;
+            targetX = width / 2 + Math.cos(angle) * 125;
+            targetY = height / 2 + Math.sin(angle) * 125 + 30;
+          } else {
+            // General workspace notes stay in the center-bottom area
+            targetX = width / 2;
+            targetY = height * 0.7;
+          }
+
+          const dx = targetX - n.x;
+          const dy = targetY - n.y;
+          n.vx += dx * 0.015; // Gentle pull so repulsion has room to spread titles out
+          n.vy += dy * 0.015;
         });
 
-        // Apply
+        // Apply velocities with boundaries
         return nextNodes.map((n) => {
           const newX = Math.max(25, Math.min(width - 25, n.x + (n.vx || 0)));
           const newY = Math.max(25, Math.min(height - 25, n.y + (n.vy || 0)));
@@ -2692,6 +2736,7 @@ function DocumentGraph() {
           const source = nodes.find((n) => n.id === l.source);
           const target = nodes.find((n) => n.id === l.target);
           if (!source || !target) return null;
+          const isHighlighted = hoveredId !== null && (source.id === hoveredId || target.id === hoveredId);
           return (
             <line
               key={idx}
@@ -2700,36 +2745,78 @@ function DocumentGraph() {
               x2={target.x}
               y2={target.y}
               stroke="var(--accent)"
-              strokeWidth="2"
-              strokeOpacity="0.4"
+              strokeWidth={isHighlighted ? "3" : "1.5"}
+              strokeOpacity={hoveredId !== null ? (isHighlighted ? "0.9" : "0.05") : "0.35"}
+              style={{ transition: "stroke-width 0.15s ease, stroke-opacity 0.15s ease" }}
             />
           );
         })}
 
-        {nodes.map((n) => (
-          <g key={n.id} transform={`translate(${n.x}, ${n.y})`}>
-            <circle
-              r="10"
-              fill={n.visibility === "private" ? "#F5A623" : n.visibility === "management" ? "#D0021B" : "#4A90E2"}
-              stroke="#fff"
-              strokeWidth="2.5"
-            />
-            <text
-              y="-14"
-              textAnchor="middle"
-              fill="var(--text)"
-              fontSize="11px"
-              fontWeight="600"
-              style={{ pointerEvents: "none", paintOrder: "stroke", stroke: "var(--bg)", strokeWidth: 3 }}
+        {nodes.map((n) => {
+          const isHovered = hoveredId === n.id;
+          const isConnectedNeighbor = hoveredId !== null && links.some(
+            (l) => (l.source === hoveredId && l.target === n.id) || (l.target === hoveredId && l.source === n.id)
+          );
+          const isFaded = hoveredId !== null && !isHovered && !isConnectedNeighbor;
+
+          return (
+            <g
+              key={n.id}
+              transform={`translate(${n.x}, ${n.y})`}
+              onMouseEnter={() => setHoveredId(n.id)}
+              onMouseLeave={() => setHoveredId(null)}
+              style={{ transition: "transform 0.15s ease" }}
             >
-              {n.label}
-            </text>
-          </g>
-        ))}
+              <title>
+                {n.label} ({n.visibility} doc)
+                {n.department_name ? `\nDepartment: ${n.department_name}` : ""}
+              </title>
+              <circle
+                r={isHovered ? 13 : 10}
+                fill={
+                  n.visibility === "private"
+                    ? "#F5A623"
+                    : n.visibility === "management"
+                    ? "#D0021B"
+                    : n.visibility === "department"
+                    ? "#10B981"
+                    : "#4A90E2"
+                }
+                stroke="#fff"
+                strokeWidth="2.5"
+                opacity={isFaded ? 0.25 : 1}
+                style={{
+                  cursor: "pointer",
+                  transition: "r 0.15s ease, opacity 0.15s ease",
+                }}
+              />
+              <text
+                y={isHovered ? "-18" : "-14"}
+                textAnchor="middle"
+                fill="var(--text)"
+                fontSize={isHovered ? "12px" : "10px"}
+                fontWeight="600"
+                opacity={isFaded ? 0.15 : 0.85}
+                style={{
+                  pointerEvents: "none",
+                  paintOrder: "stroke",
+                  stroke: "var(--bg)",
+                  strokeWidth: 3,
+                  transition: "font-size 0.15s ease, opacity 0.15s ease, y 0.15s ease",
+                }}
+              >
+                {n.label}
+              </text>
+            </g>
+          );
+        })}
       </svg>
-      <div style={{ display: "flex", gap: 12, justifyContent: "center", fontSize: 11, marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 12, justifyContent: "center", fontSize: 11, marginTop: 12, flexWrap: "wrap" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#4A90E2" }} /> Workspace
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#10B981" }} /> Department specific
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#D0021B" }} /> Management
