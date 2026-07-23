@@ -629,7 +629,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         # (top 2 by similarity), so it doesn't fire on every loosely-related question.
         public_hits = [
             h for h in hits
-            if not h["meta"].get("is_personal") and h["similarity"] >= settings.min_similarity
+            if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
         ]
         top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 
@@ -747,7 +747,7 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             )
             public_hits = [
                 h for h in hits
-                if not h["meta"].get("is_personal") and h["similarity"] >= settings.min_similarity
+                if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
             ]
             top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 

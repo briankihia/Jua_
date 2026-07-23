@@ -7,6 +7,17 @@ os.environ["CHROMA_DIR"] = tempfile.mkdtemp()
 
 from app.config import settings  # noqa: E402
 from app import rag  # noqa: E402
+from app.db import init_db, get_session  # noqa: E402
+from app.models import Document  # noqa: E402
+
+init_db()
+
+with get_session() as session:
+    # Pre-insert document objects so that RAG joins succeed
+    session.add(Document(id=1, workspace_id=1, uploader_id=10, source="onboarding_faq.md", visibility="workspace", is_personal=False))
+    session.add(Document(id=2, workspace_id=1, uploader_id=11, source="whatsapp_export.txt", visibility="workspace", is_personal=True))
+    session.add(Document(id=3, workspace_id=1, uploader_id=99, source="secret.md", visibility="private", is_personal=False))
+    session.commit()
 
 print("1. Embedding model loading + ingest...")
 faq = open("../sample_docs/onboarding_faq.md", "rb").read()

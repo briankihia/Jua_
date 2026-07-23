@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     answer_model: str = "claude-haiku-4-5-20251001"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    llamaparse_api_key: str = ""
 
     fuji_rpc_url: str = "https://api.avax-test.network/ext/bc/C/rpc"
     treasury_address: str = ""

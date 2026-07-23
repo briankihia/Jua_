@@ -38,6 +38,15 @@ ACRONYMS = {
     "faq": "frequently asked questions",
 }
 
+SYNONYMS = {
+    "wk": "week",
+    "week": "wk",
+    "wks": "weeks",
+    "weeks": "wks",
+    "bizi": "portfolio company, startup, business",
+    "bizis": "portfolio companies, startups, businesses",
+}
+
 
 def expand_acronyms(query: str) -> str:
     words = re.findall(r"\b\w+\b", query)
@@ -46,6 +55,8 @@ def expand_acronyms(query: str) -> str:
         w_lower = word.lower()
         if w_lower in ACRONYMS:
             replacements[word] = f"{word} ({ACRONYMS[w_lower]})"
+        elif w_lower in SYNONYMS:
+            replacements[word] = f"{word} {SYNONYMS[w_lower]}"
     
     expanded = query
     for word, replacement in replacements.items():
@@ -100,17 +111,55 @@ def extract_wiki_links(text: str) -> list[str]:
     return links
 
 
+def extract_pdf_with_llamaparse(raw: bytes, filename: str) -> list[dict]:
+    import tempfile
+    import os
+    from llama_parse import LlamaParse
+
+    suffix = os.path.splitext(filename)[1] or ".pdf"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw)
+        tmp_path = tmp.name
+
+    try:
+        parser = LlamaParse(
+            api_key=settings.llamaparse_api_key,
+            result_type="markdown",
+            verbose=False
+        )
+        documents = parser.load_data(tmp_path)
+        
+        # Merge parsed text
+        full_md = "\n\n".join([doc.text for doc in documents])
+        
+        # LlamaParse separates pages with standard markdown horizontal rules (e.g. \n---\n or \n\n---\n\n)
+        pages = re.split(r'\n+---\n+', full_md)
+        
+        segs = []
+        for idx, page_text in enumerate(pages, start=1):
+            if page_text.strip():
+                segs.append({"loc": f"p.{idx}", "text": page_text.strip()})
+        return segs
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
 def extract_pdf_with_tables(raw: bytes) -> list[dict]:
     import pdfplumber
     segs = []
     with pdfplumber.open(io.BytesIO(raw)) as pdf:
         for i, page in enumerate(pdf.pages, start=1):
-            text = page.extract_text() or ""
-            tables = page.extract_tables()
+            # Extract text preserving page layout
+            text = page.extract_text(layout=True) or ""
+            raw_tables = page.extract_tables()
             
             # Format extracted tables as markdown
             markdown_tables = []
-            for table in tables:
+            for table in raw_tables:
                 if not table or not any(table):
                     continue
                 
@@ -145,14 +194,15 @@ def extract_pdf_with_tables(raw: bytes) -> list[dict]:
     return segs
 
 
+
 def get_full_text(filename: str, raw: bytes) -> str:
     name = filename.lower()
     if name.endswith(".pdf"):
         try:
-            segs = extract_pdf_with_tables(raw)
+            segs = extract_segments(filename, raw)
             return "\n\n".join(s["text"] for s in segs)
         except Exception as e:
-            print(f"[RAG.FULLTEXT] pdfplumber failed: {e}. Falling back to pypdf.")
+            print(f"[RAG.FULLTEXT] extract_segments failed: {e}. Falling back to pypdf.")
             from pypdf import PdfReader
             reader = PdfReader(io.BytesIO(raw))
             pages = []
@@ -173,6 +223,15 @@ def extract_segments(filename: str, raw: bytes) -> list[dict]:
     print(f"[RAG.SEGMENTS] Extracting segments from file={filename} (size: {len(raw)} bytes)...")
     name = filename.lower()
     if name.endswith(".pdf"):
+        if settings.llamaparse_api_key:
+            try:
+                print("[RAG.SEGMENTS] LLamaparse API key found. Using LlamaParse...")
+                segs = extract_pdf_with_llamaparse(raw, filename)
+                print(f"[RAG.SEGMENTS] LlamaParse extracted {len(segs)} page segments.")
+                return segs
+            except Exception as e:
+                print(f"[RAG.SEGMENTS] LlamaParse failed: {e}. Falling back to local pdfplumber parser.")
+
         try:
             segs = extract_pdf_with_tables(raw)
             print(f"[RAG.SEGMENTS] pdfplumber extracted {len(segs)} page segments.")
@@ -333,6 +392,87 @@ def _chunk_text_by_tokens(text: str, chunk_size: int = 300, overlap_sents: int =
         return chunks
 
 
+def chunk_table_block(table_text: str, parent_chunk_size: int = 300, child_chunk_size: int = 80) -> list[dict]:
+    import tiktoken
+    try:
+        encoding = tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        class DummyEncoding:
+            def encode(self, text):
+                return text.split()
+        encoding = DummyEncoding()
+
+    lines = table_text.splitlines()
+    if len(lines) <= 2:
+        return [{"child_text": table_text, "parent_text": table_text}]
+        
+    header_lines = lines[:2]
+    data_lines = [l for l in lines[2:] if l.strip()]
+    if not data_lines:
+        return [{"child_text": table_text, "parent_text": table_text}]
+        
+    header_tokens = len(encoding.encode("\n".join(header_lines)))
+    # Ensure limit is at least 15 tokens to avoid issues if headers are very long
+    limit = max(15, child_chunk_size - header_tokens)
+    
+    child_chunks = []
+    current_child_rows = []
+    current_child_tokens = 0
+    
+    for row in data_lines:
+        row_tokens = len(encoding.encode(row))
+        if current_child_rows and (current_child_tokens + row_tokens > limit):
+            child_text = "\n".join(header_lines + current_child_rows)
+            child_chunks.append((child_text, current_child_rows))
+            current_child_rows = [row]
+            current_child_tokens = row_tokens
+        else:
+            current_child_rows.append(row)
+            current_child_tokens += row_tokens
+            
+    if current_child_rows:
+        child_text = "\n".join(header_lines + current_child_rows)
+        child_chunks.append((child_text, current_child_rows))
+        
+    results = []
+    for child_text, child_rows in child_chunks:
+        try:
+            start_idx = data_lines.index(child_rows[0])
+            end_idx = data_lines.index(child_rows[-1]) + 1
+        except ValueError:
+            start_idx = 0
+            end_idx = len(data_lines)
+            
+        p_start = start_idx
+        p_end = end_idx
+        
+        while True:
+            left_expanded = False
+            if p_start > 0:
+                current_p_text = "\n".join(header_lines + data_lines[p_start - 1 : p_end])
+                if len(encoding.encode(current_p_text)) <= parent_chunk_size:
+                    p_start -= 1
+                    left_expanded = True
+            
+            right_expanded = False
+            if p_end < len(data_lines):
+                current_p_text = "\n".join(header_lines + data_lines[p_start : p_end + 1])
+                if len(encoding.encode(current_p_text)) <= parent_chunk_size:
+                    p_end += 1
+                    right_expanded = True
+                    
+            if not left_expanded and not right_expanded:
+                break
+                
+        parent_text = "\n".join(header_lines + data_lines[p_start:p_end])
+        results.append({
+            "child_text": child_text,
+            "parent_text": parent_text
+        })
+        
+    return results
+
+
 def index_document(
     doc_id: int,
     workspace_id: int,
@@ -356,22 +496,58 @@ def index_document(
         docs, augmented_docs = [], []
         n = 0
         for seg in segments:
-            # 1. Generate Parent Chunks (size 300, overlap 1 sentence)
-            parent_chunks = _chunk_text_by_tokens(seg["text"], chunk_size=300, overlap_sents=1)
-            for parent_chunk in parent_chunks:
-                # 2. Generate Child Chunks (size 80, overlap 1 sentence) for precise matching
-                child_chunks = _chunk_text_by_tokens(parent_chunk, chunk_size=80, overlap_sents=1)
-                for child_chunk in child_chunks:
-                    docs.append({
-                        "child_text": child_chunk,
-                        "parent_text": parent_chunk,
-                        "loc": seg["loc"]
-                    })
-                    # Construct augmented text to generate rich embeddings based on Child Chunk
-                    loc_str = f" | Section: {seg['loc']}" if seg['loc'] else ""
-                    augmented_chunk = f"Document: {source}{loc_str} | {child_chunk}"
-                    augmented_docs.append(augmented_chunk)
-                    n += 1
+            # Split segment text into table and non-table blocks
+            blocks = []
+            lines = seg["text"].splitlines()
+            in_table = False
+            current_block = []
+            
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith('|') and stripped.endswith('|'):
+                    if not in_table:
+                        if current_block:
+                            blocks.append(("text", "\n".join(current_block)))
+                            current_block = []
+                        in_table = True
+                    current_block.append(line)
+                else:
+                    if in_table:
+                        if current_block:
+                            blocks.append(("table", "\n".join(current_block)))
+                            current_block = []
+                        in_table = False
+                    current_block.append(line)
+            if current_block:
+                blocks.append(("table" if in_table else "text", "\n".join(current_block)))
+
+            for b_type, b_content in blocks:
+                if b_type == "table":
+                    table_chunks = chunk_table_block(b_content, parent_chunk_size=300, child_chunk_size=80)
+                    for tc in table_chunks:
+                        docs.append({
+                            "child_text": tc["child_text"],
+                            "parent_text": tc["parent_text"],
+                            "loc": seg["loc"]
+                        })
+                        loc_str = f" | Section: {seg['loc']}" if seg['loc'] else ""
+                        augmented_chunk = f"Document: {source}{loc_str} | {tc['child_text']}"
+                        augmented_docs.append(augmented_chunk)
+                        n += 1
+                else:
+                    parent_chunks = _chunk_text_by_tokens(b_content, chunk_size=300, overlap_sents=1)
+                    for parent_chunk in parent_chunks:
+                        child_chunks = _chunk_text_by_tokens(parent_chunk, chunk_size=80, overlap_sents=1)
+                        for child_chunk in child_chunks:
+                            docs.append({
+                                "child_text": child_chunk,
+                                "parent_text": parent_chunk,
+                                "loc": seg["loc"]
+                            })
+                            loc_str = f" | Section: {seg['loc']}" if seg['loc'] else ""
+                            augmented_chunk = f"Document: {source}{loc_str} | {child_chunk}"
+                            augmented_docs.append(augmented_chunk)
+                            n += 1
         
         if not docs:
             print(f"[RAG.INDEX] No chunks generated for doc_id={doc_id}. Skipping database insert.")
@@ -498,8 +674,8 @@ def retrieve(
         from sqlmodel import select, or_, and_
         from .models import Document, DocumentLink
 
-        # 2. Embed the expanded query
-        q_emb = embed([expanded_question])[0]
+        # 2. Embed the original query
+        q_emb = embed([question])[0]
         q_list = q_emb.tolist()
 
         with get_session() as session:
@@ -593,15 +769,24 @@ def retrieve(
             print(f"[RAG.RETRIEVE] Dense hits clearing floor ({floor}): {len(dense_hits)}")
 
             # 4. Sparse Retrieval (exact keyword search)
-            stopwords = {"what", "how", "when", "where", "who", "why", "the", "and", "for", "you", "that", "this", "with", "are", "can", "our", "your"}
-            keywords = [w.lower() for w in re.findall(r"\b\w{3,}\b", question) if w.lower() not in stopwords]
+            stopwords = {
+                "what", "how", "when", "where", "who", "why", "the", "and", "for", "you", 
+                "that", "this", "with", "are", "can", "our", "your",
+                "is", "of", "in", "on", "at", "by", "to", "it", "an", "as", "be", "or", 
+                "if", "my", "me", "do", "we", "us", "he", "up", "am", "re", "was", "were"
+            }
+            raw_keywords = re.findall(r"\b\w{2,}\b|\b\d\b", expanded_question)
+            keywords = [w.lower() for w in raw_keywords if w.lower() not in stopwords]
             
             sparse_hits = []
             if keywords:
                 print(f"[RAG.RETRIEVE] Sparse search keywords: {keywords}")
                 conditions = []
                 for kw in keywords:
-                    conditions.append(DocumentChunk.text.ilike(f"%{kw}%"))
+                    conditions.append(or_(
+                        DocumentChunk.text.ilike(f"%{kw}%"),
+                        DocumentChunk.parent_text.ilike(f"%{kw}%")
+                    ))
                 
                 sparse_stmt = (
                     select(DocumentChunk, Document)
@@ -619,7 +804,8 @@ def retrieve(
                 sparse_stmt = sparse_stmt.where(or_(*conditions)).limit(20)
                 sparse_results = session.exec(sparse_stmt).all()
                 for chunk, doc in sparse_results:
-                    match_count = sum(1 for kw in keywords if kw in chunk.text.lower())
+                    full_chunk_text = f"{chunk.text} {getattr(chunk, 'parent_text', '')}".lower()
+                    match_count = sum(1 for kw in keywords if kw in full_chunk_text)
                     score = match_count / len(keywords)
                     sparse_hits.append((chunk, doc, score))
                 
@@ -646,9 +832,13 @@ def retrieve(
             candidate_chunks = []
             for cid in sorted_chunk_ids[:15]:
                 chunk, doc, similarity = chunk_mapping[cid]
+                text_to_rank = chunk.parent_text if getattr(chunk, "parent_text", "") else chunk.text
+                is_sparse = any(sh[0].id == chunk.id for sh in sparse_hits)
                 candidate_chunks.append({
-                    "text": chunk.text,
+                    "text": text_to_rank,
                     "similarity": similarity,
+                    "original_similarity": similarity,
+                    "is_sparse": is_sparse,
                     "meta": {
                         "doc_id": chunk.doc_id,
                         "workspace_id": doc.workspace_id,
@@ -656,6 +846,7 @@ def retrieve(
                         "source": doc.source,
                         "loc": chunk.loc,
                         "visibility": doc.visibility,
+                        "is_personal": doc.is_personal,
                         "parent_text": getattr(chunk, "parent_text", "")
                     }
                 })
@@ -763,16 +954,20 @@ def retrieve(
                                 "source": doc.source,
                                 "loc": chunk.loc,
                                 "visibility": doc.visibility,
+                                "is_personal": doc.is_personal,
                                 "is_linked_context": True,
                                 "parent_text": getattr(chunk, "parent_text", "")
                             }
                         })
             
-            # Map child text to parent text where parent text is available
+            # Map child text to parent text where parent text is available and calculate distance
             for h in filtered_hits:
                 p_text = h["meta"].get("parent_text", "")
                 if p_text:
                     h["text"] = p_text
+                h["distance"] = 1.0 - h.get("similarity", 0.0)
+                h["original_similarity"] = h.get("original_similarity", h.get("similarity", 0.0))
+                h["is_sparse"] = h.get("is_sparse", False)
 
             # De-duplicate sentences across all retrieved chunks to prevent redundant context and machine-gun citations
             seen_sentences = set()
