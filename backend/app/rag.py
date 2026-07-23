@@ -45,6 +45,12 @@ SYNONYMS = {
     "weeks": "wks",
     "bizi": "portfolio company, startup, business",
     "bizis": "portfolio companies, startups, businesses",
+    "equity": "valuation, investment, shares, $ for %, tranches, deal",
+    "percentage": "valuation, multiple, ratio, percent, rate, $ for %",
+    "percent": "percentage, $ for %",
+    "%": "percent, percentage, $ for %",
+    "scheduling": "posting, publishing, social media app, metricool",
+    "third-party": "third party, app, tool, metricool",
 }
 
 
