@@ -617,12 +617,12 @@ function ChatApp({
           <div className="chat-view-container">
             {/* Left Pane: Threads Sidebar */}
             <div className={`threads-sidebar-drawer ${isHistoryOpen ? "open" : ""}`}>
-              <button onClick={startNewChat} style={{ width: "100%", justifyContent: "center", display: "flex", alignItems: "center", gap: 6 }}>
+              <button onClick={startNewChat} className="new-chat-btn">
                 ➕ New Chat
               </button>
-              <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, paddingRight: 4 }}>
+              <div className="threads-list">
                 {threads.length === 0 ? (
-                  <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", marginTop: 20 }}>
+                  <div className="no-threads">
                     No past chats
                   </div>
                 ) : (
@@ -630,24 +630,11 @@ function ChatApp({
                     <button
                       key={t.id}
                       onClick={() => selectThread(t.id)}
-                      className="example"
-                      style={{
-                        width: "100%",
-                        textAlign: "left",
-                        padding: "10px 12px",
-                        fontSize: 13,
-                        textOverflow: "ellipsis",
-                        overflow: "hidden",
-                        whiteSpace: "nowrap",
-                        display: "block",
-                        borderRadius: 8,
-                        transition: "all 0.2s ease",
-                        border: activeThreadId === t.id ? "1px solid var(--accent)" : "1px solid var(--border)",
-                        background: activeThreadId === t.id ? "rgba(232, 65, 66, 0.12)" : "var(--panel-2)",
-                        color: activeThreadId === t.id ? "#fff" : "var(--text)"
-                      }}
+                      className={`thread-item-btn ${activeThreadId === t.id ? "active" : ""}`}
+                      title={t.title}
                     >
-                      {t.title}
+                      <span className="thread-icon">💬</span>
+                      <span className="thread-title">{t.title}</span>
                     </button>
                   ))
                 )}
