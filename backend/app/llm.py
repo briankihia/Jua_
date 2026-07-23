@@ -4,12 +4,17 @@ Provider is auto-detected: OpenAI if OPENAI_API_KEY is set, otherwise Anthropic
 (Claude). If neither is configured, an offline fallback echoes the top passage so
 the pipeline stays testable.
 """
+import re
 from .config import settings
 
 SYSTEM = (
     "You are Jua, an internal knowledge assistant. Answer the question using "
     "ONLY the numbered context passages provided. Cite the passages you use with inline "
-    "markers like [1], [2]. If the context does not contain the answer, say you don't have "
+    "markers like [1], [2] embedded WITHIN your answer text. "
+    "IMPORTANT: You MUST always write a complete answer in plain English. "
+    "Never respond with ONLY a citation marker (e.g. never respond with just '[1]'). "
+    "Citations must appear inside explanatory sentences or lists, not as standalone tokens. "
+    "If the context does not contain the answer, say you don't have "
     "that information in the knowledge base — do not invent facts. Keep answers concise and "
     "in plain language a non-expert can understand.\n\n"
     "Do NOT compile or append any checklist of next steps or task lists unless the user explicitly asks for next steps, actions, or a checklist in their question.\n"
@@ -69,6 +74,14 @@ def _extractive(hits: list[dict]) -> str:
     return "Here's the most relevant information I found:\n\n" + "\n\n".join(blocks)
 
 
+_BARE_CITATION_RE = re.compile(r"^\s*(\[\d+\]\s*)+$")
+
+
+def _is_bare_citation(text: str) -> bool:
+    """Return True if the LLM response is nothing but citation markers like [1] or [1][2]."""
+    return bool(_BARE_CITATION_RE.match(text.strip()))
+
+
 def answer(question: str, hits: list[dict]) -> str:
     if not hits:
         return "I don't have anything in the knowledge base about that yet."
@@ -80,7 +93,22 @@ def answer(question: str, hits: list[dict]) -> str:
             max_tokens=600,
             messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
         )
-        return resp.choices[0].message.content
+        result = resp.choices[0].message.content or ""
+        # If the LLM returned only a bare citation (e.g. "[1]"), retry once with an
+        # explicit instruction to provide a text answer.
+        if _is_bare_citation(result):
+            retry_prompt = prompt + "\n\nIMPORTANT: Write a complete sentence or list answering the question above. Do NOT respond with just a citation number."
+            resp2 = _client.chat.completions.create(
+                model=_model,
+                max_tokens=600,
+                messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": retry_prompt}],
+            )
+            result = resp2.choices[0].message.content or ""
+        # Final fallback: if still bare citation after retry, use extractive
+        if _is_bare_citation(result):
+            return _extractive(hits)
+        return result
+
     if PROVIDER == "anthropic":
         msg = _client.messages.create(
             model=_model, max_tokens=600, system=SYSTEM,
@@ -103,6 +131,7 @@ def answer_stream(question: str, hits: list[dict]):
         return
     prompt = _prompt(question, hits)
     produced = False
+    collected = []
 
     try:
         if PROVIDER == "openai_compatible":
@@ -114,7 +143,14 @@ def answer_stream(question: str, hits: list[dict]):
                 delta = chunk.choices[0].delta.content
                 if delta:
                     produced = True
+                    collected.append(delta)
                     yield delta
+            # Post-stream check: if only bare citations were produced, emit extractive fallback
+            full_response = "".join(collected)
+            if _is_bare_citation(full_response):
+                yield "\n\n"
+                for word in _extractive(hits).split(" "):
+                    yield word + " "
             return
         if PROVIDER == "anthropic":
             with _client.messages.stream(
@@ -132,3 +168,5 @@ def answer_stream(question: str, hits: list[dict]):
     # Offline, or the LLM failed before emitting anything -> extractive fallback.
     for word in _extractive(hits).split(" "):
         yield word + " "
+
+

@@ -801,7 +801,7 @@ def retrieve(
                         sparse_stmt = sparse_stmt.where(False)
                 elif search_scope == "private":
                     sparse_stmt = sparse_stmt.where(Document.visibility == "private").where(Document.uploader_id == user_id)
-                sparse_stmt = sparse_stmt.where(or_(*conditions)).limit(20)
+                sparse_stmt = sparse_stmt.where(or_(*conditions))  # No arbitrary LIMIT — score all matches first
                 sparse_results = session.exec(sparse_stmt).all()
                 for chunk, doc in sparse_results:
                     full_chunk_text = f"{chunk.text} {getattr(chunk, 'parent_text', '')}".lower()
@@ -810,6 +810,7 @@ def retrieve(
                     sparse_hits.append((chunk, doc, score))
                 
                 sparse_hits.sort(key=lambda x: x[2], reverse=True)
+                sparse_hits = sparse_hits[:20]  # Keep only top 20 by keyword match score
                 print(f"[RAG.RETRIEVE] Sparse search returned {len(sparse_hits)} raw hits.")
 
             # 5. Reciprocal Rank Fusion (RRF)
@@ -830,9 +831,18 @@ def retrieve(
             # Sort candidate chunks by RRF score descending
             sorted_chunk_ids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
             candidate_chunks = []
-            for cid in sorted_chunk_ids[:15]:
+            seen_page_keys = set()  # (doc_id, loc) — one representative per page
+            for cid in sorted_chunk_ids:
                 chunk, doc, similarity = chunk_mapping[cid]
                 text_to_rank = chunk.parent_text if getattr(chunk, "parent_text", "") else chunk.text
+                
+                # De-duplicate by page (doc_id, loc) to avoid collapsing adjacent pages
+                # into one candidate. Each unique page gets one representative entry.
+                page_key = (chunk.doc_id, chunk.loc)
+                if page_key in seen_page_keys:
+                    continue
+                seen_page_keys.add(page_key)
+                
                 is_sparse = any(sh[0].id == chunk.id for sh in sparse_hits)
                 candidate_chunks.append({
                     "text": text_to_rank,
@@ -850,6 +860,8 @@ def retrieve(
                         "parent_text": getattr(chunk, "parent_text", "")
                     }
                 })
+                if len(candidate_chunks) == 20:  # Expanded pool for better FlashRank coverage
+                    break
 
             print(f"[RAG.RETRIEVE] Combined candidates after RRF: {len(candidate_chunks)}")
 
@@ -960,11 +972,76 @@ def retrieve(
                             }
                         })
             
-            # Map child text to parent text where parent text is available and calculate distance
+            # Page-level Context Reconstruction:
+            # Group hits by (doc_id, loc) and retrieve all chunks for each unique (doc_id, loc)
+            # to construct the full page/section text in order.
+            # Uses individual chunk.text (not parent_text, which is shared/truncated across siblings)
+            # to ensure each chunk's unique content is included.
+            # Also appends a few continuation chunks from the next sequential page to handle
+            # cross-page content splits (e.g. a bullet list spanning two pages).
+            page_texts = {}
             for h in filtered_hits:
-                p_text = h["meta"].get("parent_text", "")
-                if p_text:
-                    h["text"] = p_text
+                doc_id = h["meta"].get("doc_id")
+                loc = h["meta"].get("loc")
+                if doc_id is not None and loc is not None:
+                    key = (doc_id, loc)
+                    if key not in page_texts:
+                        page_chunks_stmt = (
+                            select(DocumentChunk)
+                            .where(DocumentChunk.doc_id == doc_id)
+                            .where(DocumentChunk.loc == loc)
+                            .order_by(DocumentChunk.id)
+                        )
+                        page_chunks = session.exec(page_chunks_stmt).all()
+                        seen_p_texts = set()
+                        p_text_list = []
+                        for pc in page_chunks:
+                            # Use chunk.text (not parent_text) so each chunk contributes
+                            # its own unique content. Parent_text is truncated and shared
+                            # across sibling chunks, causing important tail content to be missed.
+                            pt = pc.text if pc.text else (pc.parent_text if pc.parent_text else "")
+                            if not pt:
+                                continue
+                            pt_norm = re.sub(r"\s+", " ", pt.lower()).strip()
+                            if pt_norm not in seen_p_texts:
+                                seen_p_texts.add(pt_norm)
+                                p_text_list.append(pt)
+                        
+                        # Fetch up to 3 continuation chunks from the next sequential page
+                        # to capture content that spills across page boundaries (e.g. long lists).
+                        if page_chunks:
+                            max_chunk_id = max(pc.id for pc in page_chunks)
+                            continuation_stmt = (
+                                select(DocumentChunk)
+                                .where(DocumentChunk.doc_id == doc_id)
+                                .where(DocumentChunk.id > max_chunk_id)
+                                .where(DocumentChunk.loc != loc)
+                                .order_by(DocumentChunk.id)
+                                .limit(3)
+                            )
+                            continuation_chunks = session.exec(continuation_stmt).all()
+                            for cc in continuation_chunks:
+                                ct = cc.text if cc.text else (cc.parent_text if cc.parent_text else "")
+                                if not ct:
+                                    continue
+                                ct_norm = re.sub(r"\s+", " ", ct.lower()).strip()
+                                if ct_norm not in seen_p_texts:
+                                    seen_p_texts.add(ct_norm)
+                                    p_text_list.append(ct)
+                        
+                        page_texts[key] = "\n\n".join(p_text_list)
+
+            for h in filtered_hits:
+                doc_id = h["meta"].get("doc_id")
+                loc = h["meta"].get("loc")
+                key = (doc_id, loc) if (doc_id is not None and loc is not None) else None
+                if key and key in page_texts:
+                    h["text"] = page_texts[key]
+                else:
+                    p_text = h["meta"].get("parent_text", "")
+                    if p_text:
+                        h["text"] = p_text
+                
                 h["distance"] = 1.0 - h.get("similarity", 0.0)
                 h["original_similarity"] = h.get("original_similarity", h.get("similarity", 0.0))
                 h["is_sparse"] = h.get("is_sparse", False)
