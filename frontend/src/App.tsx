@@ -784,6 +784,7 @@ function ChatApp({
               </button>
             </div>
             <WorkspaceUsersPanel currentUserId={me.id} departments={departments} fetchDepartments={fetchDepartments} />
+            <TallyIntegrationPanel me={me} />
             {showAnalytics && (
               <WorkspaceAnalyticsDrawer
                 workspaceId={me.workspace_id || 0}
@@ -793,6 +794,7 @@ function ChatApp({
             )}
           </div>
         )}
+
 
         {activeView === "super-admin" && me.role === "super_admin" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -3371,3 +3373,226 @@ function AgentApiKeysPanel({ me }: { me: Me }) {
     </div>
   );
 }
+
+// ==================================================== TallyIntegrationPanel ===
+function TallyIntegrationPanel({ me }: { me: Me }) {
+  const [config, setConfig] = useState<{
+    webhook_secret: string;
+    department_id: number | null;
+    default_visibility: string;
+    is_active: boolean;
+  }>({
+    webhook_secret: "",
+    department_id: null,
+    default_visibility: "workspace",
+    is_active: true,
+  });
+  const [logs, setLogs] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+  const webhookUrl = `${backendBase}/api/v1/integrations/tally/webhook?workspace_id=${me.workspace_id || 1}&secret=${encodeURIComponent(config.webhook_secret)}`;
+
+  async function load() {
+    setLoading(true);
+    setMsg("");
+    try {
+      const data = await api.getTallyConfig();
+      if (data.config) {
+        setConfig({
+          webhook_secret: data.config.webhook_secret || "",
+          department_id: data.config.department_id || null,
+          default_visibility: data.config.default_visibility || "workspace",
+          is_active: data.config.is_active ?? true,
+        });
+      }
+      setDepartments(data.departments || []);
+      setLogs(data.logs || []);
+    } catch (e: any) {
+      setMsg(`Failed to load Tally settings: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setMsg("");
+    try {
+      await api.updateTallyConfig(config);
+      setMsg("✅ Tally integration settings saved successfully!");
+      load();
+    } catch (e: any) {
+      setMsg(`❌ Error saving Tally settings: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div>
+          <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+            📝 Tally Forms Integration
+          </h3>
+          <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+            Ingest live Tally form submissions directly into your workspace knowledge base.
+          </p>
+        </div>
+        <button className="secondary" onClick={load} disabled={loading} style={{ height: "auto", padding: "6px 12px", fontSize: 12 }}>
+          🔄 Refresh
+        </button>
+      </div>
+
+      {msg && (
+        <div style={{ padding: "10px 14px", borderRadius: 6, fontSize: 13, background: msg.startsWith("✅") ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)", border: `1px solid ${msg.startsWith("✅") ? "#10B981" : "#EF4444"}` }}>
+          {msg}
+        </div>
+      )}
+
+      {loading ? (
+        <div style={{ fontSize: 13, opacity: 0.7 }}>Loading Tally settings...</div>
+      ) : (
+        <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <label style={{ fontSize: 14, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={config.is_active}
+                onChange={(e) => setConfig({ ...config, is_active: e.target.checked })}
+              />
+              Enable Tally Webhook Receiver
+            </label>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              Generated Webhook URL (Paste into Tally Form Settings ➔ Webhooks):
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type="text"
+                readOnly
+                value={webhookUrl}
+                style={{ flex: 1, fontFamily: "monospace", fontSize: 12, background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  navigator.clipboard.writeText(webhookUrl);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                style={{ height: "auto", padding: "6px 14px", fontSize: 12 }}
+              >
+                {copied ? "Copied! ✓" : "Copy URL"}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Webhook Secret / Token:
+              </label>
+              <input
+                type="text"
+                value={config.webhook_secret}
+                onChange={(e) => setConfig({ ...config, webhook_secret: e.target.value })}
+                placeholder="Enter secret key..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Target Department Scope:
+              </label>
+              <select
+                value={config.department_id === null ? "" : config.department_id}
+                onChange={(e) => setConfig({ ...config, department_id: e.target.value === "" ? null : Number(e.target.value) })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="">-- No Department (Workspace Level) --</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    📁 {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Default Document Visibility:
+              </label>
+              <select
+                value={config.default_visibility}
+                onChange={(e) => setConfig({ ...config, default_visibility: e.target.value })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="workspace">🌐 Workspace (Everyone)</option>
+                <option value="department">📁 Department Only</option>
+                <option value="management">👔 Management Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="submit" disabled={saving} style={{ padding: "8px 20px", fontSize: 13 }}>
+              {saving ? "Saving..." : "Save Tally Configuration"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,0.1)", margin: "10px 0" }} />
+
+      <div>
+        <h4 style={{ margin: "0 0 10px", fontSize: 14 }}>Recent Tally Submissions Log</h4>
+        {logs.length === 0 ? (
+          <p style={{ fontSize: 13, opacity: 0.6 }}>No Tally form submissions received yet.</p>
+        ) : (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.1)", textAlign: "left" }}>
+                <th style={{ padding: "6px 8px" }}>Form Name</th>
+                <th style={{ padding: "6px 8px" }}>Response ID</th>
+                <th style={{ padding: "6px 8px" }}>Status</th>
+                <th style={{ padding: "6px 8px" }}>Received At</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((log) => (
+                <tr key={log.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <td style={{ padding: "6px 8px", fontWeight: 600 }}>{log.form_name}</td>
+                  <td style={{ padding: "6px 8px", fontFamily: "monospace", opacity: 0.8 }}>{log.response_id}</td>
+                  <td style={{ padding: "6px 8px" }}>
+                    <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                      {log.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: "6px 8px", opacity: 0.7 }}>
+                    {log.created_at ? new Date(log.created_at).toLocaleString() : "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+

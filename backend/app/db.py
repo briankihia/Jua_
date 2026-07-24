@@ -16,7 +16,10 @@ from .models import (
     TierConfig,
     DocumentChunk,
     Department,
+    TallyIntegrationConfig,
+    TallySubmissionLog,
 )
+
 
 connect_args = {}
 engine_kwargs = {}

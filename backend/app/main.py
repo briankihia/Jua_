@@ -64,6 +64,10 @@ syncengine_sdk.init(app, token=settings.syncengine_monitor_token)
 from .mcp_router import router as mcp_router
 app.include_router(mcp_router, prefix="/mcp", tags=["mcp"])
 
+from .tally_router import router as tally_router
+app.include_router(tally_router)
+
+
 from datetime import datetime, timezone
 
 def add_one_month(dt: datetime) -> datetime:
