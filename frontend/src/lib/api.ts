@@ -178,4 +178,13 @@ export const api = {
     }).then(handle),
   deleteApiKey: (id: number) =>
     fetch(`${BASE}/agent/api-keys/${id}`, { method: "DELETE", headers: headers() }).then(handle),
+
+  getTallyConfig: () => fetch(`${BASE}/api/v1/integrations/tally/config`, { headers: headers() }).then(handle),
+  updateTallyConfig: (body: { webhook_secret?: string; department_id?: number | null; default_visibility?: string; is_active?: boolean }) =>
+    fetch(`${BASE}/api/v1/integrations/tally/config`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }).then(handle),
 };
+

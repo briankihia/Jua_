@@ -157,3 +157,27 @@ class DocumentChunk(SQLModel, table=True):
     embedding: list[float] = Field(sa_column=Column(Vector(256)))
 
 
+class TallyIntegrationConfig(SQLModel, table=True):
+    __tablename__ = "tally_integration_config"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True, unique=True)
+    webhook_secret: str = ""
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
+    default_visibility: str = "workspace"
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class TallySubmissionLog(SQLModel, table=True):
+    __tablename__ = "tally_submission_log"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    form_id: str = ""
+    form_name: str = ""
+    response_id: str = Field(index=True)
+    doc_id: Optional[int] = Field(default=None, foreign_key="document.id")
+    status: str = "synced"  # "synced" | "failed"
+    created_at: datetime = Field(default_factory=_now)
+
+
+
