@@ -180,4 +180,31 @@ class TallySubmissionLog(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
+class MetaIntegrationConfig(SQLModel, table=True):
+    __tablename__ = "meta_integration_config"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True, unique=True)
+    ad_account_id: str = ""
+    access_token: str = ""
+    verify_token: str = ""
+    app_secret: str = ""
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
+    default_visibility: str = "workspace"
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class MetaLeadLog(SQLModel, table=True):
+    __tablename__ = "meta_lead_log"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    leadgen_id: str = Field(index=True)
+    form_id: str = ""
+    ad_id: str = ""
+    doc_id: Optional[int] = Field(default=None, foreign_key="document.id")
+    status: str = "synced"  # "synced" | "failed"
+    created_at: datetime = Field(default_factory=_now)
+
+
+
 

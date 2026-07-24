@@ -3657,7 +3657,8 @@ function IntegrationsHubPanel({ me }: { me: Me }) {
           style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
         >
           📊 Meta Business Ads
-          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(245,158,11,0.2)", color: "#F59E0B", fontSize: 10, fontWeight: 600 }}>Planned</span>
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 10, fontWeight: 600 }}>Active</span>
+
         </button>
 
         <button
@@ -3723,42 +3724,9 @@ function IntegrationsHubPanel({ me }: { me: Me }) {
       )}
 
       {selectedTab === "meta" && (
-        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div>
-              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-                📊 Meta Business & Ads Analytics
-              </h3>
-              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
-                Query real-time Facebook & Instagram marketing campaign metrics, ad spend, CPL, and lead ad forms via MCP tools.
-              </p>
-            </div>
-            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(245,158,11,0.15)", border: "1px solid #F59E0B", color: "#F59E0B", fontSize: 12, fontWeight: 600 }}>
-              Architecture Ready
-            </span>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 10 }}>
-            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
-              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>📈 Ad Intelligence & Analytics</h4>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
-                <li>Meta Marketing Graph API Integration</li>
-                <li>Real-time campaign spend, ROAS & CTR performance metrics</li>
-                <li>Instant AI summary responses to marketing questions</li>
-              </ul>
-            </div>
-
-            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
-              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>🎯 Lead Generation Forms</h4>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
-                <li>Meta Lead Ads Real-Time Webhook Receiver</li>
-                <li>Automated indexing of customer lead form responses</li>
-                <li>Direct routing to Marketing & Sales department scope</li>
-              </ul>
-            </div>
-          </div>
-        </div>
+        <MetaIntegrationPanel me={me} />
       )}
+
 
       {selectedTab === "linkedin" && (
         <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -3856,5 +3824,308 @@ function IntegrationsHubPanel({ me }: { me: Me }) {
     </div>
   );
 }
+
+// ===================================================== MetaIntegrationPanel ===
+function MetaIntegrationPanel({ me }: { me: Me }) {
+  const [config, setConfig] = useState<{
+    ad_account_id: string;
+    access_token: string;
+    verify_token: string;
+    app_secret: string;
+    department_id: number | null;
+    default_visibility: string;
+    is_active: boolean;
+  }>({
+    ad_account_id: "",
+    access_token: "",
+    verify_token: "",
+    app_secret: "",
+    department_id: null,
+    default_visibility: "workspace",
+    is_active: true,
+  });
+  const [insights, setInsights] = useState<any>(null);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+  const webhookUrl = `${backendBase}/api/v1/integrations/meta/webhook?workspace_id=${me.workspace_id || 1}`;
+
+  async function load() {
+    setLoading(true);
+    setMsg("");
+    try {
+      const data = await api.getMetaConfig();
+      if (data.config) {
+        setConfig({
+          ad_account_id: data.config.ad_account_id || "",
+          access_token: data.config.access_token || "",
+          verify_token: data.config.verify_token || "",
+          app_secret: data.config.app_secret || "",
+          department_id: data.config.department_id || null,
+          default_visibility: data.config.default_visibility || "workspace",
+          is_active: data.config.is_active ?? true,
+        });
+      }
+      setDepartments(data.departments || []);
+      setLogs(data.logs || []);
+
+      const insightsData = await api.getMetaInsights();
+      setInsights(insightsData);
+    } catch (e: any) {
+      setMsg(`Failed to load Meta settings: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setMsg("");
+    try {
+      await api.updateMetaConfig(config);
+      setMsg("✅ Meta Business configuration saved successfully!");
+      load();
+    } catch (e: any) {
+      setMsg(`❌ Error saving Meta configuration: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div>
+          <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+            📊 Meta Business (Facebook & Instagram Ads & Lead Gen)
+          </h3>
+          <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+            Ingest Meta Lead Form responses into RAG and query live ad metrics (Spend, CPL, CTR, ROAS) directly in Jua.
+          </p>
+        </div>
+        <button className="secondary" onClick={load} disabled={loading} style={{ height: "auto", padding: "6px 12px", fontSize: 12 }}>
+          🔄 Refresh
+        </button>
+      </div>
+
+      {msg && (
+        <div style={{ padding: "10px 14px", borderRadius: 6, fontSize: 13, background: msg.startsWith("✅") ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)", border: `1px solid ${msg.startsWith("✅") ? "#10B981" : "#EF4444"}` }}>
+          {msg}
+        </div>
+      )}
+
+      {/* Live Ad Metrics Overview */}
+      {insights && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1fr", gap: 12 }}>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Ad Spend (This Month)</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#10B981" }}>${insights.spend?.toLocaleString()}</div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Impressions</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.impressions?.toLocaleString()}</div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Clicks / CTR</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.clicks?.toLocaleString()} <span style={{ fontSize: 12, opacity: 0.7 }}>({insights.ctr}%)</span></div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Avg. Cost / Lead (CPL)</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#60A5FA" }}>${insights.cpl?.toFixed(2)}</div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Active Campaigns</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.active_campaigns}</div>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div style={{ fontSize: 13, opacity: 0.7 }}>Loading Meta settings...</div>
+      ) : (
+        <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <label style={{ fontSize: 14, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={config.is_active}
+                onChange={(e) => setConfig({ ...config, is_active: e.target.checked })}
+              />
+              Enable Meta Webhook Receiver & Marketing API
+            </label>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              Generated Webhook Callback URL (Paste into Meta App ➔ Webhooks ➔ Page/Leadgen):
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type="text"
+                readOnly
+                value={webhookUrl}
+                style={{ flex: 1, fontFamily: "monospace", fontSize: 12, background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  navigator.clipboard.writeText(webhookUrl);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                style={{ height: "auto", padding: "6px 14px", fontSize: 12 }}
+              >
+                {copied ? "Copied! ✓" : "Copy Callback URL"}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Meta Ad Account ID (e.g., act_123456789):
+              </label>
+              <input
+                type="text"
+                value={config.ad_account_id}
+                onChange={(e) => setConfig({ ...config, ad_account_id: e.target.value })}
+                placeholder="act_XXXXXXXXXX"
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Webhook Verify Token (Used during Meta App handshake):
+              </label>
+              <input
+                type="text"
+                value={config.verify_token}
+                onChange={(e) => setConfig({ ...config, verify_token: e.target.value })}
+                placeholder="jua_meta_verify_token..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                System User Access Token (Graph API Access Token):
+              </label>
+              <input
+                type="password"
+                value={config.access_token}
+                onChange={(e) => setConfig({ ...config, access_token: e.target.value })}
+                placeholder="EAABw..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Meta App Secret (Used for X-Hub-Signature-256 validation):
+              </label>
+              <input
+                type="password"
+                value={config.app_secret}
+                onChange={(e) => setConfig({ ...config, app_secret: e.target.value })}
+                placeholder="App secret..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Target Department Scope:
+              </label>
+              <select
+                value={config.department_id === null ? "" : config.department_id}
+                onChange={(e) => setConfig({ ...config, department_id: e.target.value === "" ? null : Number(e.target.value) })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="">-- No Department (Workspace Level) --</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    📁 {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Default Document Visibility:
+              </label>
+              <select
+                value={config.default_visibility}
+                onChange={(e) => setConfig({ ...config, default_visibility: e.target.value })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="workspace">🌐 Workspace (Everyone)</option>
+                <option value="department">📁 Department Only</option>
+                <option value="management">👔 Management Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="submit" disabled={saving} style={{ padding: "8px 20px", fontSize: 13 }}>
+              {saving ? "Saving..." : "Save Meta Configuration"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,0.1)", margin: "10px 0" }} />
+
+      <div>
+        <h4 style={{ margin: "0 0 10px", fontSize: 14 }}>Recent Meta Lead Submissions Log</h4>
+        {logs.length === 0 ? (
+          <p style={{ fontSize: 13, opacity: 0.6 }}>No Meta lead submissions received yet.</p>
+        ) : (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.1)", textAlign: "left" }}>
+                <th style={{ padding: "6px 8px" }}>Lead ID</th>
+                <th style={{ padding: "6px 8px" }}>Form ID</th>
+                <th style={{ padding: "6px 8px" }}>Ad ID</th>
+                <th style={{ padding: "6px 8px" }}>Status</th>
+                <th style={{ padding: "6px 8px" }}>Received At</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((log) => (
+                <tr key={log.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <td style={{ padding: "6px 8px", fontFamily: "monospace", fontWeight: 600 }}>{log.leadgen_id}</td>
+                  <td style={{ padding: "6px 8px", opacity: 0.8 }}>{log.form_id || "-"}</td>
+                  <td style={{ padding: "6px 8px", opacity: 0.8 }}>{log.ad_id || "-"}</td>
+                  <td style={{ padding: "6px 8px" }}>
+                    <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                      {log.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: "6px 8px", opacity: 0.7 }}>
+                    {log.created_at ? new Date(log.created_at).toLocaleString() : "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
 
 

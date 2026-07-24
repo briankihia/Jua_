@@ -18,7 +18,10 @@ from .models import (
     Department,
     TallyIntegrationConfig,
     TallySubmissionLog,
+    MetaIntegrationConfig,
+    MetaLeadLog,
 )
+
 
 
 connect_args = {}
