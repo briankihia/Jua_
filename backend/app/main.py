@@ -67,6 +67,10 @@ app.include_router(mcp_router, prefix="/mcp", tags=["mcp"])
 from .tally_router import router as tally_router
 app.include_router(tally_router)
 
+from .meta_router import router as meta_router
+app.include_router(meta_router)
+
+
 
 from datetime import datetime, timezone
 

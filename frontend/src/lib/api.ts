@@ -186,5 +186,15 @@ export const api = {
       headers: headers({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
     }).then(handle),
+
+  getMetaConfig: () => fetch(`${BASE}/api/v1/integrations/meta/config`, { headers: headers() }).then(handle),
+  updateMetaConfig: (body: { ad_account_id?: string; access_token?: string; verify_token?: string; app_secret?: string; department_id?: number | null; default_visibility?: string; is_active?: boolean }) =>
+    fetch(`${BASE}/api/v1/integrations/meta/config`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }).then(handle),
+  getMetaInsights: () => fetch(`${BASE}/api/v1/integrations/meta/insights`, { headers: headers() }).then(handle),
 };
+
 
