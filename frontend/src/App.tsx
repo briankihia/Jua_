@@ -2605,7 +2605,7 @@ type GraphNode = {
   department_id?: number | null;
   department_name?: string | null;
 };
-type GraphLink = { source: number; target: number };
+type GraphLink = { source: number; target: number; relation_type?: string; weight?: number; provenance?: string | null };
 
 function DocumentGraph() {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
@@ -2742,18 +2742,32 @@ function DocumentGraph() {
           const target = nodes.find((n) => n.id === l.target);
           if (!source || !target) return null;
           const isHighlighted = hoveredId !== null && (source.id === hoveredId || target.id === hoveredId);
+          
+          let strokeColor = "#10B981"; // WIKI_LINK (Emerald)
+          let dashArray = "none";
+          if (l.relation_type === "ENTITY_COREF") {
+            strokeColor = "#F5A623"; // ENTITY_COREF (Amber)
+            dashArray = "4, 4";
+          } else if (l.relation_type === "SIMILAR_TO") {
+            strokeColor = "#06B6D4"; // SIMILAR_TO (Cyan)
+            dashArray = "2, 2";
+          }
+
           return (
-            <line
-              key={idx}
-              x1={source.x}
-              y1={source.y}
-              x2={target.x}
-              y2={target.y}
-              stroke="var(--accent)"
-              strokeWidth={isHighlighted ? "3" : "1.5"}
-              strokeOpacity={hoveredId !== null ? (isHighlighted ? "0.9" : "0.05") : "0.35"}
-              style={{ transition: "stroke-width 0.15s ease, stroke-opacity 0.15s ease" }}
-            />
+            <g key={idx}>
+              <line
+                x1={source.x}
+                y1={source.y}
+                x2={target.x}
+                y2={target.y}
+                stroke={strokeColor}
+                strokeDasharray={dashArray}
+                strokeWidth={isHighlighted ? "3" : "1.5"}
+                strokeOpacity={hoveredId !== null ? (isHighlighted ? "0.9" : "0.05") : "0.5"}
+                style={{ transition: "stroke-width 0.15s ease, stroke-opacity 0.15s ease" }}
+              />
+              <title>{l.provenance || `${l.relation_type || 'Link'} (weight ${l.weight || 1.0})`}</title>
+            </g>
           );
         })}
 
@@ -2821,7 +2835,7 @@ function DocumentGraph() {
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#4A90E2" }} /> Workspace
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#10B981" }} /> Department specific
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#10B981" }} /> Department
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#D0021B" }} /> Management
@@ -2829,10 +2843,21 @@ function DocumentGraph() {
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#F5A623" }} /> Private
         </span>
+        <span style={{ borderLeft: "1px solid var(--border)", paddingLeft: 8, marginLeft: 4 }} />
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 14, height: 2, background: "#10B981" }} /> Wiki Link
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 14, height: 2, background: "#F5A623", borderTop: "1px dashed #F5A623" }} /> Shared Entity
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 14, height: 2, background: "#06B6D4", borderTop: "1px dotted #06B6D4" }} /> Semantic Similar
+        </span>
       </div>
     </div>
   );
 }
+
 
 // ======================================================= DocumentEditor ===
 function DocumentEditor({

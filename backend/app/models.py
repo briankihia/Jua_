@@ -111,6 +111,10 @@ class DocumentLink(SQLModel, table=True):
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
     source_doc_id: int = Field(foreign_key="document.id", index=True)
     target_doc_id: int = Field(foreign_key="document.id", index=True)
+    relation_type: str = Field(default="WIKI_LINK", index=True) # WIKI_LINK, SIMILAR_TO, ENTITY_COREF
+    weight: float = Field(default=1.0) # Strength 0.0 - 1.0
+    provenance: Optional[str] = Field(default=None) # Text snippet or metadata evidence
+
 
 
 class AgentApiKey(SQLModel, table=True):

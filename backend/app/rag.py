@@ -117,6 +117,26 @@ def extract_wiki_links(text: str) -> list[str]:
     return links
 
 
+def extract_key_entities(text: str) -> list[str]:
+    """
+    Extracts key entity tokens (Projects, Codes, Proper Nouns, Acronyms, Departments) locally on CPU.
+    Cost: $0 API cost.
+    """
+    if not text:
+        return []
+    # Match capitalized multi-words or upper acronyms (e.g. Project Titan, Security Level 3, Refund Policy, IT, HR)
+    pattern = r'\b([A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+)+|[A-Z]{2,}[0-9]*)\b'
+    matches = re.findall(pattern, text)
+    stopwords = {"The", "This", "That", "There", "Here", "What", "When", "Where", "Which", "With", "From", "Your", "Have", "User", "Document", "Section", "Page", "Note", "Privacy", "Public"}
+    entities = set()
+    for m in matches:
+        m_clean = m.strip()
+        if len(m_clean) >= 2 and m_clean not in stopwords:
+            entities.add(m_clean)
+    return list(entities)
+
+
+
 def extract_pdf_with_llamaparse(raw: bytes, filename: str) -> list[dict]:
     import tempfile
     import os
@@ -875,28 +895,38 @@ def retrieve(
             filtered_hits = rerank_chunks(expanded_question, candidate_chunks, k=k)
             print(f"[RAG.RETRIEVE] Reranking returned top {len(filtered_hits)} hits.")
 
-            # 7. Graph RAG enhancement (keeping existing logic exactly)
+            # 7. Multi-Hop Graph RAG enhancement (2-hop traversal)
             hit_doc_ids = list(set(h["meta"]["doc_id"] for h in filtered_hits))
             linked_doc_ids = set()
             if hit_doc_ids:
-                print(f"[RAG.RETRIEVE] Found hit document IDs: {hit_doc_ids}. Checking Graph RAG links...")
-                links = session.exec(
-                    select(DocumentLink)
-                    .where(DocumentLink.workspace_id == workspace_id)
-                    .where(
-                        or_(
-                            DocumentLink.source_doc_id.in_(hit_doc_ids),
-                            DocumentLink.target_doc_id.in_(hit_doc_ids)
+                print(f"[RAG.RETRIEVE] Found hit document IDs: {hit_doc_ids}. Executing 2-hop Graph RAG traversal...")
+                frontier = set(hit_doc_ids)
+                visited = set(hit_doc_ids)
+                for hop in range(2):
+                    if not frontier:
+                        break
+                    links = session.exec(
+                        select(DocumentLink)
+                        .where(DocumentLink.workspace_id == workspace_id)
+                        .where(
+                            or_(
+                                DocumentLink.source_doc_id.in_(list(frontier)),
+                                DocumentLink.target_doc_id.in_(list(frontier))
+                            )
                         )
-                    )
-                ).all()
-                print(f"[RAG.RETRIEVE] Found {len(links)} links in Workspace ID {workspace_id}")
-                for l in links:
-                    if l.source_doc_id not in hit_doc_ids:
-                        linked_doc_ids.add(l.source_doc_id)
-                    if l.target_doc_id not in hit_doc_ids:
-                        linked_doc_ids.add(l.target_doc_id)
-                print(f"[RAG.RETRIEVE] Linked doc IDs to retrieve context for: {list(linked_doc_ids)}")
+                    ).all()
+                    next_frontier = set()
+                    for l in links:
+                        if l.source_doc_id not in visited:
+                            next_frontier.add(l.source_doc_id)
+                        if l.target_doc_id not in visited:
+                            next_frontier.add(l.target_doc_id)
+                    visited.update(next_frontier)
+                    frontier = next_frontier
+
+                linked_doc_ids = visited - set(hit_doc_ids)
+                print(f"[RAG.RETRIEVE] 2-Hop Graph RAG found linked doc IDs: {list(linked_doc_ids)}")
+
 
             if linked_doc_ids:
                 if is_sqlite:
