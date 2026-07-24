@@ -199,6 +199,43 @@ def init_db() -> None:
                 print(f"Migration error document.department_id: {e}")
                 s.rollback()
 
+        # Check document_link.relation_type
+        try:
+            s.execute(text("SELECT relation_type FROM document_link LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_link ADD COLUMN relation_type VARCHAR(50) DEFAULT 'WIKI_LINK'"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error relation_type: {e}")
+                s.rollback()
+
+        # Check document_link.weight
+        try:
+            s.execute(text("SELECT weight FROM document_link LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_link ADD COLUMN weight FLOAT DEFAULT 1.0"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error weight: {e}")
+                s.rollback()
+
+        # Check document_link.provenance
+        try:
+            s.execute(text("SELECT provenance FROM document_link LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_link ADD COLUMN provenance TEXT DEFAULT NULL"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error provenance: {e}")
+                s.rollback()
+
+
     _seed_demo()
 
 

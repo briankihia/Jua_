@@ -1,6 +1,8 @@
 import json
 import os
+import numpy as np
 from typing import Optional
+
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +23,7 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department
+from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -52,10 +54,13 @@ from .schemas import (
 app = FastAPI(title="Jua")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173", "http://127.0.0.1:3000"],
+    allow_origin_regex="http://.*",
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 from . import syncengine_sdk
 from .config import settings
@@ -471,38 +476,106 @@ def resolve_all_workspace_links(session, workspace_id: int):
         print(f"[LINKS] Deleted {len(existing_links)} existing links.")
         
         added_count = 0
+        added_pairs = set()
+
+        # 1. Explicit Wiki Links
         for doc in docs:
             if not doc.content:
                 continue
             targets = rag.extract_wiki_links(doc.content)
             for target in targets:
-                print(f"[LINKS] Processing wiki link [[{target}]] found in doc ID {doc.id} ({doc.source})...")
                 tgt_doc = session.exec(
                     select(Document)
                     .where(Document.workspace_id == workspace_id)
                     .where((Document.source == target) | (Document.source == f"{target}.md") | (Document.source == f"{target}.txt"))
                 ).first()
-                if tgt_doc:
-                    if tgt_doc.id != doc.id:
-                        print(f"[LINKS] Resolved wiki link target to doc ID {tgt_doc.id} ({tgt_doc.source})")
-                        link = DocumentLink(
+                if tgt_doc and tgt_doc.id != doc.id:
+                    pair_key = tuple(sorted([doc.id, tgt_doc.id]))
+                    if pair_key not in added_pairs:
+                        added_pairs.add(pair_key)
+                        session.add(DocumentLink(
                             workspace_id=workspace_id,
                             source_doc_id=doc.id,
-                            target_doc_id=tgt_doc.id
-                        )
-                        session.add(link)
+                            target_doc_id=tgt_doc.id,
+                            relation_type="WIKI_LINK",
+                            weight=1.0,
+                            provenance=f"Explicit link [[{target}]]"
+                        ))
                         added_count += 1
-                    else:
-                        print(f"[LINKS] Wiki link target matches source doc ID {doc.id}; skipping self-link.")
-                else:
-                    print(f"[LINKS] Wiki link [[{target}]] could not be resolved to any document source in workspace {workspace_id}")
+
+        # 2. Automated Entity Coreference Links (Zero Cost CPU NLP)
+        doc_entities = {}
+        for doc in docs:
+            if doc.content:
+                doc_entities[doc.id] = set(rag.extract_key_entities(doc.content))
+
+        valid_docs = [d for d in docs if d.id in doc_entities and doc_entities[d.id]]
+        for i in range(len(valid_docs)):
+            for j in range(i + 1, len(valid_docs)):
+                d1 = valid_docs[i]
+                d2 = valid_docs[j]
+                pair_key = tuple(sorted([d1.id, d2.id]))
+                if pair_key in added_pairs:
+                    continue
+                shared = doc_entities[d1.id].intersection(doc_entities[d2.id])
+                significant_shared = [e for e in shared if len(e) >= 4]
+                if len(significant_shared) >= 1:
+                    added_pairs.add(pair_key)
+                    entity_sample = ", ".join(significant_shared[:3])
+                    session.add(DocumentLink(
+                        workspace_id=workspace_id,
+                        source_doc_id=d1.id,
+                        target_doc_id=d2.id,
+                        relation_type="ENTITY_COREF",
+                        weight=0.85,
+                        provenance=f"Shared entities: {entity_sample}"
+                    ))
+                    added_count += 1
+
+        # 3. Automated Semantic Similarity Edges (Zero Cost Vector Math)
+        doc_vectors = {}
+        for doc in docs:
+            chunks = session.exec(select(DocumentChunk).where(DocumentChunk.doc_id == doc.id)).all()
+            if chunks:
+                vecs = [np.array(c.embedding, dtype=np.float32) for c in chunks if c.embedding is not None and len(c.embedding) > 0]
+                if vecs:
+
+                    avg_vec = np.mean(vecs, axis=0)
+                    norm = np.linalg.norm(avg_vec)
+                    if norm > 0:
+                        doc_vectors[doc.id] = avg_vec / norm
+
+        vector_doc_ids = list(doc_vectors.keys())
+        for i in range(len(vector_doc_ids)):
+            for j in range(i + 1, len(vector_doc_ids)):
+                id1 = vector_doc_ids[i]
+                id2 = vector_doc_ids[j]
+                pair_key = tuple(sorted([id1, id2]))
+                if pair_key in added_pairs:
+                    continue
+                v1 = doc_vectors[id1]
+                v2 = doc_vectors[id2]
+                sim = float(np.dot(v1, v2))
+                if sim >= 0.72:
+                    added_pairs.add(pair_key)
+                    session.add(DocumentLink(
+                        workspace_id=workspace_id,
+                        source_doc_id=id1,
+                        target_doc_id=id2,
+                        relation_type="SIMILAR_TO",
+                        weight=round(sim, 2),
+                        provenance=f"Semantic similarity: {round(sim * 100, 1)}%"
+                    ))
+                    added_count += 1
+
         session.commit()
-        print(f"[LINKS] resolve_all_workspace_links completed. Added {added_count} new link edges.")
+        print(f"[LINKS] resolve_all_workspace_links completed. Total link edges added: {added_count}")
     except Exception as e:
         print(f"[LINKS] ERROR in resolve_all_workspace_links for workspace_id={workspace_id}: {e}")
         import traceback
         traceback.print_exc()
         raise e
+
 
 
 # --------------------------------------------------------------- ingestion ---
@@ -1333,12 +1406,19 @@ def get_document_graph(user: User = Depends(current_user)):
         ).all()
         
         edges = [
-            {"source": l.source_doc_id, "target": l.target_doc_id}
+            {
+                "source": l.source_doc_id,
+                "target": l.target_doc_id,
+                "relation_type": getattr(l, "relation_type", "WIKI_LINK") or "WIKI_LINK",
+                "weight": getattr(l, "weight", 1.0) or 1.0,
+                "provenance": getattr(l, "provenance", None)
+            }
             for l in links
             if l.source_doc_id in visible_doc_ids and l.target_doc_id in visible_doc_ids
         ]
         
         return {"nodes": nodes, "links": edges}
+
 
 
 @app.get("/documents/{doc_id}")
