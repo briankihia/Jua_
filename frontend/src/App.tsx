@@ -328,7 +328,8 @@ function ChatApp({
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
-  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "super-admin" | "developer">("chat");
+  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "integrations" | "super-admin" | "developer">("chat");
+
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -540,14 +541,24 @@ function ChatApp({
             💳 Credits & Faucet
           </button>
           
+          {(me.role === "admin" || me.role === "management") && (
+            <button
+              className={`nav-item ${activeView === "integrations" ? "active" : ""}`}
+              onClick={() => { setActiveView("integrations"); setIsNavOpen(false); }}
+            >
+              🔌 Integrations Hub
+            </button>
+          )}
+
           {me.role === "admin" && (
             <button
               className={`nav-item ${activeView === "admin" ? "active" : ""}`}
               onClick={() => { setActiveView("admin"); setIsNavOpen(false); }}
             >
-              🛡️ Admin Panel
+              🛡️ Workspace Admin
             </button>
           )}
+
 
           {me.role === "super_admin" && (
             <button
@@ -784,8 +795,8 @@ function ChatApp({
               </button>
             </div>
             <WorkspaceUsersPanel currentUserId={me.id} departments={departments} fetchDepartments={fetchDepartments} />
-            <TallyIntegrationPanel me={me} />
             {showAnalytics && (
+
               <WorkspaceAnalyticsDrawer
                 workspaceId={me.workspace_id || 0}
                 onClose={() => setShowAnalytics(false)}
@@ -796,7 +807,12 @@ function ChatApp({
         )}
 
 
+        {activeView === "integrations" && (me.role === "admin" || me.role === "management") && (
+          <IntegrationsHubPanel me={me} />
+        )}
+
         {activeView === "super-admin" && me.role === "super_admin" && (
+
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <SystemAdminPanel />
           </div>
@@ -3588,6 +3604,7 @@ function TallyIntegrationPanel({ me }: { me: Me }) {
                   </td>
                 </tr>
               ))}
+
             </tbody>
           </table>
         )}
@@ -3595,4 +3612,249 @@ function TallyIntegrationPanel({ me }: { me: Me }) {
     </div>
   );
 }
+
+
+
+// ====================================================== IntegrationsHubPanel ===
+function IntegrationsHubPanel({ me }: { me: Me }) {
+  const [selectedTab, setSelectedTab] = useState<"tally" | "twilio" | "meta" | "linkedin" | "drives">("tally");
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {/* Header Banner */}
+      <div className="panel" style={{ background: "linear-gradient(135deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.9))", border: "1px solid rgba(255, 255, 255, 0.1)" }}>
+        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, display: "flex", alignItems: "center", gap: 10 }}>
+          🔌 External Integrations Hub
+        </h2>
+        <p style={{ margin: "6px 0 0", fontSize: 13, opacity: 0.8, maxWidth: 750 }}>
+          Connect live webhooks, form builders, customer messaging channels, and marketing platforms to feed operational data into your organisation's grounded AI Brain.
+        </p>
+      </div>
+
+      {/* Integration Nav Tabs */}
+      <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+        <button
+          className={selectedTab === "tally" ? "" : "secondary"}
+          onClick={() => setSelectedTab("tally")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          📝 Tally Forms
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 10, fontWeight: 600 }}>Active</span>
+        </button>
+
+        <button
+          className={selectedTab === "twilio" ? "" : "secondary"}
+          onClick={() => setSelectedTab("twilio")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          📞 Twilio (SMS & Voice)
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(245,158,11,0.2)", color: "#F59E0B", fontSize: 10, fontWeight: 600 }}>Planned</span>
+        </button>
+
+        <button
+          className={selectedTab === "meta" ? "" : "secondary"}
+          onClick={() => setSelectedTab("meta")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          📊 Meta Business Ads
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(245,158,11,0.2)", color: "#F59E0B", fontSize: 10, fontWeight: 600 }}>Planned</span>
+        </button>
+
+        <button
+          className={selectedTab === "linkedin" ? "" : "secondary"}
+          onClick={() => setSelectedTab("linkedin")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          💼 LinkedIn Backend
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(245,158,11,0.2)", color: "#F59E0B", fontSize: 10, fontWeight: 600 }}>Planned</span>
+        </button>
+
+        <button
+          className={selectedTab === "drives" ? "" : "secondary"}
+          onClick={() => setSelectedTab("drives")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          ☁️ Cloud Storage & Git
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(59,130,246,0.2)", color: "#60A5FA", fontSize: 10, fontWeight: 600 }}>Connected</span>
+        </button>
+      </div>
+
+      {/* Tab Panels */}
+      {selectedTab === "tally" && (
+        <TallyIntegrationPanel me={me} />
+      )}
+
+      {selectedTab === "twilio" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                📞 Twilio Messaging & Call Logs Integration
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Ingest customer WhatsApp messages, SMS logs, and AI call transcripts into your knowledge base with automated PII masking.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(245,158,11,0.15)", border: "1px solid #F59E0B", color: "#F59E0B", fontSize: 12, fontWeight: 600 }}>
+              Architecture Ready
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>📥 Data Ingestion Channels</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>Twilio Voice Call Transcripts & Summaries</li>
+                <li>WhatsApp Business Support Conversation Exports</li>
+                <li>Customer Inquiry SMS Logs & Alert Notifications</li>
+              </ul>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>🔒 Privacy & Governance Controls</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>Automated PII detection & masking for phone numbers and names</li>
+                <li>Department scoping (assigned to Customer Support / IT)</li>
+                <li>Role-based query retrieval filters</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedTab === "meta" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                📊 Meta Business & Ads Analytics
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Query real-time Facebook & Instagram marketing campaign metrics, ad spend, CPL, and lead ad forms via MCP tools.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(245,158,11,0.15)", border: "1px solid #F59E0B", color: "#F59E0B", fontSize: 12, fontWeight: 600 }}>
+              Architecture Ready
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>📈 Ad Intelligence & Analytics</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>Meta Marketing Graph API Integration</li>
+                <li>Real-time campaign spend, ROAS & CTR performance metrics</li>
+                <li>Instant AI summary responses to marketing questions</li>
+              </ul>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>🎯 Lead Generation Forms</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>Meta Lead Ads Real-Time Webhook Receiver</li>
+                <li>Automated indexing of customer lead form responses</li>
+                <li>Direct routing to Marketing & Sales department scope</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedTab === "linkedin" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                💼 LinkedIn Marketing & Company Page Analytics
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Connect your LinkedIn Developer app to analyze B2B post engagement, page growth, and Lead Gen Form responses.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(245,158,11,0.15)", border: "1px solid #F59E0B", color: "#F59E0B", fontSize: 12, fontWeight: 600 }}>
+              Architecture Ready
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>📢 Content & Page Engagement</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>LinkedIn Page Analytics & Share Metrics API</li>
+                <li>Top performing post analysis & audience growth insights</li>
+                <li>Automated weekly engagement performance summaries</li>
+              </ul>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>💼 B2B Lead Generation Forms</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>LinkedIn Marketing Developer Platform API</li>
+                <li>Ingestion of Lead Gen Form submissions into RAG</li>
+                <li>Department & Management restricted access controls</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedTab === "drives" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                ☁️ Cloud Storage & Git Repositories
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Manage static & dynamic document storage connectors configured for your workspace knowledge library.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(59,130,246,0.15)", border: "1px solid #3B82F6", color: "#60A5FA", fontSize: 12, fontWeight: 600 }}>
+              Active (Document Storage)
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                📁 Google Drive
+              </h4>
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 10px" }}>
+                Auto-sync corporate Google Docs, PDFs, and Sheets.
+              </p>
+              <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                Connected
+              </span>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                📘 Microsoft OneDrive
+              </h4>
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 10px" }}>
+                Sync Word documents, PowerPoint slides, and PDFs.
+              </p>
+              <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                Connected
+              </span>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                🐙 GitHub Repositories
+              </h4>
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 10px" }}>
+                Ingest codebase Markdown docs, READMEs, and wikis.
+              </p>
+              <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                Connected
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 
