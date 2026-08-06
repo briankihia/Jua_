@@ -62,6 +62,12 @@ app.add_middleware(
 )
 
 
+@app.get("/")
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "service": "jua-backend"}
+
+
 from . import syncengine_sdk
 from .config import settings
 syncengine_sdk.init(app, token=settings.syncengine_monitor_token)
