@@ -74,7 +74,9 @@ def expand_acronyms(query: str) -> str:
 def _embedder() -> StaticModel:
     global _model
     if _model is None:
+        print("[RAG.EMBEDDER] First-time loading StaticModel('minishlab/potion-base-8M')...")
         _model = StaticModel.from_pretrained("minishlab/potion-base-8M")
+        print("[RAG.EMBEDDER] StaticModel loaded successfully.")
     return _model
 
 
@@ -635,6 +637,7 @@ def _get_ranker():
     global _ranker
     if _ranker is None:
         try:
+            print("[RAG.RERANK] Initializing FlashRank Ranker ONNX model...")
             from flashrank import Ranker
             _ranker = Ranker()
             print("[RAG.RERANK] FlashRank Ranker initialized successfully.")
@@ -644,6 +647,7 @@ def _get_ranker():
 
 
 def rerank_chunks(question: str, chunks: list[dict], k: int = 5) -> list[dict]:
+    print(f"[RAG.RERANK] Starting rerank_chunks for {len(chunks)} candidate passages...")
     if not chunks:
         return []
     
@@ -660,6 +664,7 @@ def rerank_chunks(question: str, chunks: list[dict], k: int = 5) -> list[dict]:
             
             from flashrank import RerankRequest
             req = RerankRequest(query=question, passages=passages)
+            print("[RAG.RERANK] Running ranker.rerank()...")
             results = ranker.rerank(req)
             
             reranked = []
