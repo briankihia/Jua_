@@ -633,6 +633,11 @@ _ranker = None
 
 def _get_ranker():
     global _ranker
+    # FlashRank / ONNX model uses ~300MB RAM, causing 512MB OOM crashes on Render Starter instances.
+    # We default to False so RRF + Vector Cosine Similarity handle ranking lightweight.
+    enable_flashrank = os.getenv("ENABLE_FLASHRANK", "false").lower() in ("true", "1", "yes")
+    if not enable_flashrank:
+        return None
     if _ranker is None:
         try:
             from flashrank import Ranker
