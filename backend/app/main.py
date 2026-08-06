@@ -23,7 +23,7 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department
+from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department, TallySubmissionLog, MetaLeadLog
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -1230,9 +1230,36 @@ def delete_document(doc_id: int, user: User = Depends(current_user)):
         doc = s.get(Document, doc_id)
         if not doc or doc.workspace_id != user.workspace_id:
             raise HTTPException(404, "Document not found.")
+        
+        # 1. Delete associated chunks
+        chunks = s.exec(select(DocumentChunk).where(DocumentChunk.doc_id == doc_id)).all()
+        for chunk in chunks:
+            s.delete(chunk)
+
+        # 2. Delete associated document links
+        links = s.exec(
+            select(DocumentLink).where(
+                (DocumentLink.source_doc_id == doc_id) | (DocumentLink.target_doc_id == doc_id)
+            )
+        ).all()
+        for link in links:
+            s.delete(link)
+
+        # 3. Unlink Tally submission logs
+        tally_logs = s.exec(select(TallySubmissionLog).where(TallySubmissionLog.doc_id == doc_id)).all()
+        for t in tally_logs:
+            t.doc_id = None
+            s.add(t)
+
+        # 4. Unlink Meta lead logs
+        meta_logs = s.exec(select(MetaLeadLog).where(MetaLeadLog.doc_id == doc_id)).all()
+        for m in meta_logs:
+            m.doc_id = None
+            s.add(m)
+
+        # 5. Delete document
         s.delete(doc)
         s.commit()
-        rag.delete_document(doc_id)
         return {"deleted": doc_id}
 
 
