@@ -14,6 +14,9 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
   // Department scope demo state
   const [activeScopeTab, setActiveScopeTab] = useState<"workspace" | "department" | "private">("department");
 
+  // FAQ Accordion state
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+
   // Knowledge Graph simulator state
   const [selectedNode, setSelectedNode] = useState<{
     name: string;
@@ -383,6 +386,7 @@ async function handle_tally_webhook(request: Request):
             <li><a href="#privacy">Privacy</a></li>
             <li><a href="#analytics">Analytics</a></li>
             <li><a href="#integrations">Integrations</a></li>
+            <li><a href="#faq">FAQ</a></li>
             <li><a href="#wallet">Credits</a></li>
           </ul>
           <div className="nav-cta">
@@ -1191,6 +1195,137 @@ async function handle_tally_webhook(request: Request):
         </div>
       </section>
 
+      {/* FREQUENTLY ASKED QUESTIONS SECTION */}
+      <section id="faq" className="faq-section">
+        <div className="wrap">
+          <div className="section-label">Frequently Asked Questions</div>
+          <h2>Got questions? We've got answers.</h2>
+          <p className="section-sub">Everything you need to know about Jua's enterprise security, department permissions, live sync, and AI agent integrations.</p>
+          
+          <div className="faq-accordion reveal">
+            {/* ITEM 1 */}
+            <div className={`faq-item ${openFaq === 0 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 0 ? null : 0)}>
+                <span>Can't our company just use a Claude Skill or Custom GPT?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    Standard chat prompts, Claude Skills, and Custom GPTs run inside a single user's ephemeral chat window. They lack <strong>corporate role permissions</strong> (<code>admin</code> / <code>management</code> / <code>member</code>), <strong>department access boundaries</strong> (e.g., IT vs HR), database-level enforcement (<code>HTTP 403</code>), and automated background sync webhooks.
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    Jua provides the governed enterprise backend required for organizational deployment — while allowing AI agents (like Claude Desktop and Cursor) to safely connect into it as clients.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ITEM 2 */}
+            <div className={`faq-item ${openFaq === 1 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 1 ? null : 1)}>
+                <span>How does department-level privacy and scoped search work?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    Jua enforces strict corporate department boundaries. Users can scope their search strictly to 🌐 <strong>Entire Workspace</strong>, 📁 <strong>My Department</strong> (e.g. IT or HR), or 🔒 <strong>My Private Space</strong>.
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    Members can only upload files under their assigned department. Non-department members are blocked at the vector database layer with <code>HTTP 403 Forbidden</code>, eliminating search noise and preventing internal data leaks.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ITEM 3 */}
+            <div className={`faq-item ${openFaq === 2 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 2 ? null : 2)}>
+                <span>How does continuous vault sync keep our knowledge updated in real-time?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    Unlike manual file drops in raw chat tools, Jua runs automated background sync pipelines for <strong>Google Drive</strong>, <strong>GitHub Actions</strong>, <strong>Microsoft OneDrive</strong>, <strong>Meta (WhatsApp & Leads)</strong>, and <strong>Tally Forms</strong>.
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    When a policy or document is updated anywhere in your company, Jua re-indexes the changes incrementally without manual re-uploads.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ITEM 4 */}
+            <div className={`faq-item ${openFaq === 3 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 3 ? null : 3)}>
+                <span>How do Avalanche USDC credit payments work for organizations?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    Query usage is metered in on-chain credits on the Avalanche C-Chain (1 USDC = 10 credits). Backend payment verification validates on-chain transfers with replay protection.
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    This provides organizations with transparent, pay-as-you-go metered billing without credit card lock-in contracts or recurring subscription fees.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ITEM 5 */}
+            <div className={`faq-item ${openFaq === 4 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 4 ? null : 4)}>
+                <span>Can admins audit search activity and detect knowledge gaps?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    Yes. Jua gives Workspace Admins complete telemetry, including total query volumes, cache hit rate performance, active user leaderboards, and <strong>Knowledge Gap Detection</strong>.
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    If employees ask questions that cannot be answered from the existing document vault, Jua flags these gaps for management to review and upload missing policy docs.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ITEM 6 */}
+            <div className={`faq-item ${openFaq === 5 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 5 ? null : 5)}>
+                <span>How does Jua integrate with Claude Desktop and Cursor via MCP?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    Instead of being replaced by Claude, <strong>Jua powers Claude</strong>. Jua runs a native Model Context Protocol (MCP) server over SSE (<code>/mcp/sse</code>).
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    Claude Desktop and Cursor connect directly to Jua as clients using scoped API keys. Claude uses Jua as its secure, cited institutional memory while Jua remains the authoritative retrieval engine and access gatekeeper.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* AVALANCHE CREDITS SECTION */}
       <section id="wallet">
         <div className="wrap wallet-grid">
@@ -1266,7 +1401,7 @@ async function handle_tally_webhook(request: Request):
             <a href="#privacy">Privacy</a>
             <a href="#analytics">Analytics</a>
             <a href="#integrations">Integrations</a>
-            <a href="#how">How it works</a>
+            <a href="#faq">FAQ</a>
             <a href="#wallet">Credits</a>
           </div>
         </div>
