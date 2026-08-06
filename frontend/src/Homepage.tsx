@@ -379,12 +379,11 @@ async function handle_tally_webhook(request: Request):
           <ul>
             <li><a href="#guardrail">Guardrails</a></li>
             <li><a href="#departments">Departments</a></li>
-            <li><a href="#graph">Knowledge Graph</a></li>
+            <li><a href="#graph">Graph</a></li>
             <li><a href="#privacy">Privacy</a></li>
             <li><a href="#analytics">Analytics</a></li>
             <li><a href="#integrations">Integrations</a></li>
-            <li><a href="#how">How it works</a></li>
-            <li><a href="#wallet">Avalanche credits</a></li>
+            <li><a href="#wallet">Credits</a></li>
           </ul>
           <div className="nav-cta">
             <button className="btn btn-ghost" onClick={() => onShowAuth("login")}>Connect wallet</button>
