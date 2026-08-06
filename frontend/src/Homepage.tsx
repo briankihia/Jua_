@@ -8,8 +8,26 @@ export default function Homepage({ onShowAuth }: { onShowAuth: (mode: "login" | 
   const [usdcAmount, setUsdcAmount] = useState(0);
   const [txStatus, setTxStatus] = useState("");
   const [txSuccess, setTxSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"drive" | "github" | "onedrive" | "agents">("drive");
+  const [activeTab, setActiveTab] = useState<"drive" | "github" | "onedrive" | "agents" | "meta" | "tally">("drive");
   const [copiedText, setCopiedText] = useState("");
+
+  // Department scope demo state
+  const [activeScopeTab, setActiveScopeTab] = useState<"workspace" | "department" | "private">("department");
+
+  // Knowledge Graph simulator state
+  const [selectedNode, setSelectedNode] = useState<{
+    name: string;
+    visibility: "workspace" | "department" | "management" | "private";
+    department?: string;
+    chunks: number;
+    connections: string[];
+  }>({
+    name: "IT_Infrastructure_Spec.docx",
+    visibility: "department",
+    department: "IT Department",
+    chunks: 14,
+    connections: ["Onboarding_FAQ.md", "AWS_Cloud_Policy.md"]
+  });
 
   const driveCode = `/**
  * Google Apps Script for syncing Google Drive markdown/text files and Google Docs to Jua-Brain.
@@ -225,6 +243,7 @@ async function handleOneDriveWebhook(notification) {
 }`;
 
   const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || (typeof window !== "undefined" ? window.location.origin : "https://kuzana-2.onrender.com");
+  
   const agentsCode = `{
   "mcpServers": {
     "kuzana-brain": {
@@ -233,12 +252,64 @@ async function handleOneDriveWebhook(notification) {
   }
 }`;
 
+  const metaCode = `// Meta Lead Ads & Webhook Endpoint Handler (FastAPI)
+@router.post("/api/v1/integrations/meta/webhook")
+async function handle_meta_webhook(request: Request):
+    """
+    Receives Meta Lead Ads & Webhook payload, formats fields into Markdown, 
+    and indexes directly into the workspace RAG vector store.
+    """
+    payload = await request.json()
+    
+    # 1. Parse lead entry fields & timestamps
+    leadgen_id = payload.get("leadgen_id")
+    form_id = payload.get("form_id")
+    field_data = payload.get("field_data", [])
+    
+    # 2. Format to clean Markdown document
+    markdown_content = format_meta_lead_to_markdown(
+        leadgen_id=leadgen_id, 
+        form_id=form_id, 
+        field_data=field_data
+    )
+    
+    # 3. Store in vector database under Workspace scope
+    doc = Document(
+        source=f"Meta Lead #{leadgen_id}",
+        content=markdown_content,
+        visibility="workspace",
+        workspace_id=workspace_id
+    )
+    rag.index_document(doc)
+    return {"status": "success", "leadgen_id": leadgen_id}`;
+
+  const tallyCode = `// Tally.so Webhook Handler (FastAPI)
+@router.post("/api/v1/integrations/tally/webhook")
+async function handle_tally_webhook(request: Request):
+    """
+    Ingests Tally.so form submissions, converts response fields to Markdown,
+    and indexes into the workspace Knowledge Base with HMAC signature verification.
+    """
+    payload = await request.json()
+    
+    # 1. Extract form name, response ID, and question fields
+    form_name, response_id, markdown_text = format_tally_payload_to_markdown(payload)
+    
+    # 2. Index into RAG vector database instantly
+    doc = Document(
+        source=f"Tally: {form_name} (#{response_id})",
+        content=markdown_text,
+        visibility="workspace",
+        workspace_id=workspace_id
+    )
+    rag.index_document(doc)
+    return {"status": "received", "response_id": response_id}`;
+
   const handleCopy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
     setCopiedText(label);
     setTimeout(() => setCopiedText(""), 2000);
   };
-
 
   const fullAnswer = "International flights are reimbursed at economy rate, up to a fixed cap per trip.";
 
@@ -307,6 +378,8 @@ async function handleOneDriveWebhook(notification) {
           </div>
           <ul>
             <li><a href="#guardrail">Guardrails</a></li>
+            <li><a href="#departments">Departments</a></li>
+            <li><a href="#graph">Knowledge Graph</a></li>
             <li><a href="#privacy">Privacy</a></li>
             <li><a href="#analytics">Analytics</a></li>
             <li><a href="#integrations">Integrations</a></li>
@@ -325,7 +398,7 @@ async function handleOneDriveWebhook(notification) {
           <div>
             <div className="eyebrow"><span className="dot"></span> Backed by Avalanche C-Chain · paid in USDC</div>
             <h1 className="headline">Institutional knowledge,<br/><span className="accent">grounded</span> in truth.</h1>
-            <p className="sub">Jua turns your company's documents into cited, streamed answers — and tells you plainly when it doesn't know. No credit cards. Usage is metered in on-chain credits, topped up with stablecoins.</p>
+            <p className="sub">Jua turns your company's documents into cited, streamed answers — and tells you plainly when it doesn't know. Metered in on-chain credits with strict department-level access control.</p>
             <div className="hero-actions">
               <button className="btn btn-primary" onClick={() => onShowAuth("signup")}>Connect Wallet</button>
               <button className="btn btn-ghost" onClick={() => onShowAuth("login")}>Log In</button>
@@ -365,11 +438,12 @@ async function handleOneDriveWebhook(notification) {
         </div>
       </header>
 
+      {/* FEATURE GRID */}
       <section id="features">
         <div className="wrap">
-          <div className="section-label">What jua does</div>
+          <div className="section-label">System capabilities</div>
           <h2>One brain, every document, always accountable.</h2>
-          <p className="section-sub">Upload policies, onboarding guides, reports, and chat exports. Jua indexes them privately and answers in plain language — never without a source.</p>
+          <p className="section-sub">Upload policies, onboarding guides, reports, Meta leads, and Tally form submissions. Jua indexes them privately with strict department visibility and cited answers.</p>
           <div className="grid-features">
             <div className="feature reveal">
               <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -389,10 +463,26 @@ async function handleOneDriveWebhook(notification) {
             </div>
             <div className="feature reveal">
               <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <path d="M13 2 3 14h7l-1 8 11-12h-7z"/>
+                <path d="M4 6h16M4 12h16M4 18h7"/>
               </svg>
-              <h3>Streamed, not stalled</h3>
-              <p>Answers arrive token by token over a live connection, so the workspace brain feels as fast as a teammate.</p>
+              <h3>Department Scoped Search</h3>
+              <p>Filter retrieval strictly to 🌐 Entire Workspace, 📁 My Department, or 🔒 My Private Space to eliminate search noise.</p>
+            </div>
+            <div className="feature reveal">
+              <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M12 3v18M3 12h18"/>
+                <circle cx="17" cy="7" r="2" fill="var(--green)"/>
+              </svg>
+              <h3>Visual Knowledge Graph</h3>
+              <p>Documents are dynamically clustered into spatial quadrants by visibility and department, with live inter-doc auditing.</p>
+            </div>
+            <div className="feature reveal">
+              <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+              </svg>
+              <h3>Meta & Tally Webhooks</h3>
+              <p>Instant ingestion of Meta Lead Ads, WhatsApp conversations, and Tally form submissions directly into Markdown docs.</p>
             </div>
             <div className="feature reveal">
               <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -406,8 +496,8 @@ async function handleOneDriveWebhook(notification) {
               <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
                 <path d="M9 11V5a3 3 0 0 1 6 0v6M5 11h14l-1 9H6z"/>
               </svg>
-              <h3>Governance, not chaos</h3>
-              <p>Anyone can upload. Admins review and promote what belongs in the shared knowledge base, and retire what doesn't.</p>
+              <h3>Governance & Permissions</h3>
+              <p>Members upload within their department scope; Admins review, manage users, and promote docs into the workspace vault.</p>
             </div>
             <div className="feature reveal">
               <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -422,6 +512,270 @@ async function handleOneDriveWebhook(notification) {
         </div>
       </section>
 
+      {/* DEPARTMENTS & SCOPED SEARCH SECTION */}
+      <section id="departments" className="dept-section">
+        <div className="wrap">
+          <div className="section-label">Department Access Control</div>
+          <h2>Search scoped to your team. Governed by department.</h2>
+          <p className="section-sub">
+            Cut down retrieval noise and enforce document access limits with built-in corporate <strong>Departments</strong>.
+          </p>
+
+          <div className="dept-scopes-demo reveal">
+            <div className="scope-tabs-bar">
+              <span className="scope-label">ACTIVE SEARCH SCOPE:</span>
+              <button 
+                className={`scope-pill ${activeScopeTab === "workspace" ? "active" : ""}`}
+                onClick={() => setActiveScopeTab("workspace")}
+              >
+                🌐 Entire Workspace
+              </button>
+              <button 
+                className={`scope-pill dept-pill ${activeScopeTab === "department" ? "active" : ""}`}
+                onClick={() => setActiveScopeTab("department")}
+              >
+                📁 My Department (IT)
+              </button>
+              <button 
+                className={`scope-pill ${activeScopeTab === "private" ? "active" : ""}`}
+                onClick={() => setActiveScopeTab("private")}
+              >
+                🔒 My Private Space
+              </button>
+            </div>
+
+            <div className="scope-preview-box">
+              {activeScopeTab === "workspace" && (
+                <div className="scope-pane">
+                  <div className="pane-head">
+                    <span className="badge badge-workspace">🌐 Workspace Scope</span>
+                    <span className="mono" style={{ fontSize: "12px", color: "var(--muted)" }}>Search across all 14 corporate documents</span>
+                  </div>
+                  <div className="doc-list-preview">
+                    <div className="doc-item">
+                      <span className="icon">📄</span>
+                      <div className="info">
+                        <span className="title">Company_Travel_Policy.docx</span>
+                        <span className="meta">Scope: Workspace Public · Chunks: 12</span>
+                      </div>
+                      <span className="tag tag-ws">Workspace</span>
+                    </div>
+                    <div className="doc-item">
+                      <span className="icon">🛡️</span>
+                      <div className="info">
+                        <span className="title">IT_Infrastructure_Spec.docx</span>
+                        <span className="meta">Scope: IT Department · Chunks: 14</span>
+                      </div>
+                      <span className="tag tag-dept">IT Department</span>
+                    </div>
+                    <div className="doc-item">
+                      <span className="icon">📋</span>
+                      <div className="info">
+                        <span className="title">Onboarding_FAQ.md</span>
+                        <span className="meta">Scope: HR Department · Chunks: 8</span>
+                      </div>
+                      <span className="tag tag-dept">HR Department</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeScopeTab === "department" && (
+                <div className="scope-pane">
+                  <div className="pane-head">
+                    <span className="badge badge-dept">📁 My Department (IT) Scope</span>
+                    <span className="mono" style={{ fontSize: "12px", color: "var(--green)" }}>Pre-filtered to IT documents only · Saves database & LLM context</span>
+                  </div>
+                  <div className="doc-list-preview">
+                    <div className="doc-item highlighted">
+                      <span className="icon">⚡</span>
+                      <div className="info">
+                        <span className="title">IT_Infrastructure_Spec.docx</span>
+                        <span className="meta">Uploaded by Kyle (IT Member) · Department Visibility Enforced</span>
+                      </div>
+                      <span className="tag tag-dept">IT Department</span>
+                    </div>
+                    <div className="doc-item highlighted">
+                      <span className="icon">🔒</span>
+                      <div className="info">
+                        <span className="title">AWS_Cloud_Security_Policy.md</span>
+                        <span className="meta">Restricted to IT Team + Workspace Admins</span>
+                      </div>
+                      <span className="tag tag-dept">IT Department</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeScopeTab === "private" && (
+                <div className="scope-pane">
+                  <div className="pane-head">
+                    <span className="badge badge-private">🔒 My Private Space Scope</span>
+                    <span className="mono" style={{ fontSize: "12px", color: "var(--red)" }}>Isolated search strictly within your personal uploads</span>
+                  </div>
+                  <div className="doc-list-preview">
+                    <div className="doc-item">
+                      <span className="icon">📝</span>
+                      <div className="info">
+                        <span className="title">my_private_notes.txt</span>
+                        <span className="meta">Visible only to you · Uploader ID #104</span>
+                      </div>
+                      <span className="tag tag-personal">Private Note</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="dept-features-grid">
+              <div className="dept-card">
+                <h4>🔒 Upload Security Enforcement</h4>
+                <p>Backend validation blocks non-department uploads with standard <code>HTTP 403 Forbidden</code>, rendered as read-only badges in the user interface.</p>
+              </div>
+              <div className="dept-card">
+                <h4>🎯 Scoped Retrieval Performance</h4>
+                <p>Department pre-filtering restricts vector search directly to relevant department chunks, eliminating false positives and lowering latency.</p>
+              </div>
+              <div className="dept-card">
+                <h4>👥 Admin Controls</h4>
+                <p>Workspace Admins create departments, assign colleagues, and promote high-value department documents to workspace-wide visibility.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* VISUAL KNOWLEDGE GRAPH SECTION */}
+      <section id="graph" className="graph-section">
+        <div className="wrap">
+          <div className="section-label">Interactive Audit Tool</div>
+          <h2>Visual Knowledge Graph</h2>
+          <p className="section-sub">
+            Documents are dynamically clustered in distinct spatial quadrants based on visibility and department scope. Department documents are highlighted in <strong>Emerald Green</strong> (<code>#10B981</code>).
+          </p>
+
+          <div className="graph-demo-container reveal">
+            <div className="graph-canvas-mock">
+              <div className="quadrant q-top-left">
+                <span className="q-label">🔒 PRIVATE SPACE</span>
+                <div 
+                  className={`graph-node node-private ${selectedNode.name === "my_private_notes.txt" ? "active" : ""}`}
+                  onClick={() => setSelectedNode({
+                    name: "my_private_notes.txt",
+                    visibility: "private",
+                    chunks: 4,
+                    connections: ["IT_Infrastructure_Spec.docx"]
+                  })}
+                >
+                  <span className="dot"></span>
+                  <span className="label">my_private_notes.txt</span>
+                </div>
+              </div>
+
+              <div className="quadrant q-top-right">
+                <span className="q-label">👥 MANAGEMENT SCOPE</span>
+                <div 
+                  className={`graph-node node-mgmt ${selectedNode.name === "Q4_Financial_Audit.pdf" ? "active" : ""}`}
+                  onClick={() => setSelectedNode({
+                    name: "Q4_Financial_Audit.pdf",
+                    visibility: "management",
+                    chunks: 18,
+                    connections: ["Company_Travel_Policy.docx"]
+                  })}
+                >
+                  <span className="dot"></span>
+                  <span className="label">Q4_Financial_Audit.pdf</span>
+                </div>
+              </div>
+
+              <div className="quadrant q-bottom-left">
+                <span className="q-label">🌐 WORKSPACE PUBLIC</span>
+                <div 
+                  className={`graph-node node-ws ${selectedNode.name === "Company_Travel_Policy.docx" ? "active" : ""}`}
+                  onClick={() => setSelectedNode({
+                    name: "Company_Travel_Policy.docx",
+                    visibility: "workspace",
+                    chunks: 12,
+                    connections: ["Q4_Financial_Audit.pdf"]
+                  })}
+                >
+                  <span className="dot"></span>
+                  <span className="label">Company_Travel_Policy.docx</span>
+                </div>
+              </div>
+
+              <div className="quadrant q-bottom-right">
+                <span className="q-label">🏢 DEPARTMENT SCOPE</span>
+                <div 
+                  className={`graph-node node-dept ${selectedNode.name === "IT_Infrastructure_Spec.docx" ? "active" : ""}`}
+                  onClick={() => setSelectedNode({
+                    name: "IT_Infrastructure_Spec.docx",
+                    visibility: "department",
+                    department: "IT Department",
+                    chunks: 14,
+                    connections: ["AWS_Cloud_Policy.md"]
+                  })}
+                >
+                  <span className="dot"></span>
+                  <span className="label">IT_Infrastructure_Spec.docx</span>
+                </div>
+                <div 
+                  className={`graph-node node-dept ${selectedNode.name === "AWS_Cloud_Policy.md" ? "active" : ""}`}
+                  style={{ marginTop: "16px", marginLeft: "28px" }}
+                  onClick={() => setSelectedNode({
+                    name: "AWS_Cloud_Policy.md",
+                    visibility: "department",
+                    department: "IT Department",
+                    chunks: 9,
+                    connections: ["IT_Infrastructure_Spec.docx"]
+                  })}
+                >
+                  <span className="dot"></span>
+                  <span className="label">AWS_Cloud_Policy.md</span>
+                </div>
+              </div>
+
+              {/* Connecting line simulation */}
+              <svg className="graph-lines-svg" viewBox="0 0 600 320">
+                <line x1="450" y1="210" x2="480" y2="260" stroke="#10B981" strokeWidth="1.5" strokeDasharray="4,4" />
+                <line x1="450" y1="210" x2="180" y2="240" stroke="rgba(255,255,255,0.15)" strokeWidth="1" />
+              </svg>
+            </div>
+
+            <div className="graph-inspector-panel">
+              <div className="panel-title">
+                <span className="pulse-dot"></span> Node Inspector
+              </div>
+              <div className="node-detail-card">
+                <h4 className="node-name">{selectedNode.name}</h4>
+                <div className="node-meta-row">
+                  <span className="meta-key">Visibility:</span>
+                  <span className={`meta-val badge-${selectedNode.visibility}`}>{selectedNode.visibility.toUpperCase()}</span>
+                </div>
+                {selectedNode.department && (
+                  <div className="node-meta-row">
+                    <span className="meta-key">Department:</span>
+                    <span className="meta-val highlight-dept">{selectedNode.department}</span>
+                  </div>
+                )}
+                <div className="node-meta-row">
+                  <span className="meta-key">Vector Chunks:</span>
+                  <span className="meta-val mono">{selectedNode.chunks} chunks</span>
+                </div>
+                <div className="node-meta-row">
+                  <span className="meta-key">Linked Nodes:</span>
+                  <span className="meta-val mono">{selectedNode.connections.join(", ")}</span>
+                </div>
+                <p className="node-tip">
+                  Click any document node on the graph to audit internal link networks and visibility boundaries across departments.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* GUARDRAIL SECTION */}
       <section id="guardrail">
         <div className="wrap">
           <div className="section-label">The hallucination guardrail</div>
@@ -442,6 +796,7 @@ async function handleOneDriveWebhook(notification) {
         </div>
       </section>
 
+      {/* PRIVACY SECTION */}
       <section id="privacy">
         <div className="wrap privacy-grid">
           <div>
@@ -468,6 +823,7 @@ async function handleOneDriveWebhook(notification) {
         </div>
       </section>
 
+      {/* ANALYTICS SECTION */}
       <section id="analytics">
         <div className="wrap">
           <div className="section-label">Workspace Analytics</div>
@@ -555,7 +911,7 @@ async function handleOneDriveWebhook(notification) {
                 <p>Maximize credit efficiency by tracking hits on repeated queries. Jua caches verified documents locally, slashing latency down to milliseconds.</p>
               </div>
               <div className="detail-item">
-                <h4>User Activity Feed</h4>
+                <h4>User Activity Feed & Knowledge Gaps</h4>
                 <p>Audit search patterns, identify popular documents, and detect knowledge gaps where answers could not be found in the workspace vault.</p>
               </div>
             </div>
@@ -563,6 +919,7 @@ async function handleOneDriveWebhook(notification) {
         </div>
       </section>
 
+      {/* HOW IT WORKS */}
       <section id="how">
         <div className="wrap">
           <div className="section-label">Getting started</div>
@@ -576,11 +933,12 @@ async function handleOneDriveWebhook(notification) {
         </div>
       </section>
 
+      {/* ENTERPRISE INTEGRATIONS HUB SECTION */}
       <section id="integrations">
         <div className="wrap">
           <div className="section-label">Enterprise Sync Hub</div>
-          <h2>Connect your company folders and codebase in minutes.</h2>
-          <p className="section-sub">Sync documents dynamically from Google Drive, GitHub, or Microsoft OneDrive. Jua automatically parses, chunks, and indexes your files in your private secure vault.</p>
+          <h2>Connect your company folders, forms, and social channels.</h2>
+          <p className="section-sub">Sync documents dynamically from Google Drive, GitHub, Microsoft OneDrive, Meta Platforms, Tally.so Forms, or AI Agents via MCP.</p>
           
           <div className="integration-tabs-card reveal">
             <div className="tabs-header">
@@ -594,19 +952,31 @@ async function handleOneDriveWebhook(notification) {
                 className={`tab-link ${activeTab === "github" ? "active" : ""}`}
                 onClick={() => setActiveTab("github")}
               >
-                GitHub Repositories
+                GitHub Repos
               </button>
               <button 
                 className={`tab-link ${activeTab === "onedrive" ? "active" : ""}`}
                 onClick={() => setActiveTab("onedrive")}
               >
-                Microsoft OneDrive
+                MS OneDrive
               </button>
               <button 
                 className={`tab-link ${activeTab === "agents" ? "active" : ""}`}
                 onClick={() => setActiveTab("agents")}
               >
-                🤖 AI Agents & MCP
+                🤖 AI Agents (MCP)
+              </button>
+              <button 
+                className={`tab-link ${activeTab === "meta" ? "active" : ""}`}
+                onClick={() => setActiveTab("meta")}
+              >
+                📲 Meta Webhooks
+              </button>
+              <button 
+                className={`tab-link ${activeTab === "tally" ? "active" : ""}`}
+                onClick={() => setActiveTab("tally")}
+              >
+                📋 Tally.so Forms
               </button>
             </div>
             
@@ -622,7 +992,7 @@ async function handleOneDriveWebhook(notification) {
                       <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), Word documents (<code>.docx</code>), PDFs (<code>.pdf</code>), and native Google Docs — all extracted and parsed automatically.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Automatic Updates:</strong> You do not need to create new files to push updates. Modifying an existing file in Google Drive updates the document in Jua. Only the changes you make are pushed to the Jua dashboard, keeping the indexing fast and efficient.
+                      <strong>Automatic Updates:</strong> You do not need to create new files to push updates. Modifying an existing file in Google Drive updates the document in Jua.
                     </p>
                     
                     <div className="setup-steps" style={{ marginTop: "20px" }}>
@@ -657,7 +1027,7 @@ async function handleOneDriveWebhook(notification) {
                       <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), Word documents (<code>.docx</code>), and PDFs (<code>.pdf</code>) committed anywhere in your repository.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Incremental Updates:</strong> There is no need to manually re-add documents. When files are modified and pushed to your branch, the GitHub Action automatically sends the updated contents. Jua tracks file paths to refresh existing documents in place, rather than duplicating them.
+                      <strong>Incremental Updates:</strong> When files are modified and pushed to your branch, the GitHub Action automatically sends the updated contents. Jua tracks file paths to refresh existing documents in place.
                     </p>
                     
                     <div className="setup-steps" style={{ marginTop: "20px" }}>
@@ -692,7 +1062,7 @@ async function handleOneDriveWebhook(notification) {
                       <strong>Supported Formats:</strong> Markdown (<code>.md</code>, <code>.markdown</code>), plain text (<code>.txt</code>), Word documents (<code>.docx</code>), and PDFs (<code>.pdf</code>) located inside your shared OneDrive folders.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Seamless Sync:</strong> Only modified files are processed and synced. When a collaborator edits a shared file in OneDrive, Microsoft Graph triggers a webhook. The webhook server downloads the changes and updates the file on your Jua dashboard.
+                      <strong>Seamless Sync:</strong> Only modified files are processed and synced. When a collaborator edits a shared file in OneDrive, Microsoft Graph triggers a webhook.
                     </p>
                     
                     <div className="setup-steps" style={{ marginTop: "20px" }}>
@@ -715,6 +1085,7 @@ async function handleOneDriveWebhook(notification) {
                   </div>
                 </div>
               )}
+
               {activeTab === "agents" && (
                 <div className="tab-pane">
                   <div className="pane-info">
@@ -723,10 +1094,10 @@ async function handleOneDriveWebhook(notification) {
                       Give external AI agents (like Claude Desktop, Cursor, or custom script bots) direct access to your workspace. Agents can fetch citations, write documents, and run semantic queries.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Zero Local Setup:</strong> Kuzana-Brain runs a native Server-Sent Events (SSE) transport for MCP. Agents connect directly over the internet using a secure, scoped credentials token.
+                      <strong>Zero Local Setup:</strong> Kuzana-Brain runs a native Server-Sent Events (SSE) transport for MCP. Agents connect directly over the internet using a secure credentials token.
                     </p>
                     <p style={{ marginTop: "12px" }}>
-                      <strong>Granular Scoping:</strong> Generate scoped API keys. A <code>read</code>-only token prevents agents from making edits, while keys created by regular members automatically inherit the user's role-based access limits.
+                      <strong>Granular Scoping:</strong> Generate scoped API keys. A <code>read</code>-only token prevents agents from making edits, while keys created by regular members automatically inherit user access limits.
                     </p>
                     
                     <div className="setup-steps" style={{ marginTop: "20px" }}>
@@ -748,11 +1119,80 @@ async function handleOneDriveWebhook(notification) {
                   </div>
                 </div>
               )}
+
+              {activeTab === "meta" && (
+                <div className="tab-pane">
+                  <div className="pane-info">
+                    <h3>Sync via Meta Lead Ads & Webhooks</h3>
+                    <p>
+                      Capture customer inquiries, lead submissions, and social messaging logs from Meta Platforms (Facebook Lead Ads, Instagram, and WhatsApp Business).
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Automatic Formatting:</strong> Webhook payloads are automatically parsed and formatted into structured Markdown documents complete with timestamps and response fields.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Real-Time Indexing:</strong> As soon as a user submits a Meta Lead Form, the webhook triggers, generating embeddings and storing the submission directly in your workspace knowledge base.
+                    </p>
+                    
+                    <div className="setup-steps" style={{ marginTop: "20px" }}>
+                      <div className="s-step"><span className="dot"></span> Open your Meta Developer App and navigate to Webhooks.</div>
+                      <div className="s-step"><span className="dot"></span> Copy your Jua Webhook verification URL: <code>/api/v1/integrations/meta/webhook</code>.</div>
+                      <div className="s-step"><span className="dot"></span> Set your verify token and subscribe to <code>leadgen</code> events.</div>
+                      <div className="s-step"><span className="dot"></span> Submissions automatically transform into cited Markdown documents in your knowledge base.</div>
+                    </div>
+                  </div>
+                  
+                  <div className="code-box-container">
+                    <div className="code-box-header">
+                      <span>Meta Webhook Handler (Python / FastAPI)</span>
+                      <button className="copy-btn" onClick={() => handleCopy(metaCode, "meta")}>
+                        {copiedText === "meta" ? "✓ Copied" : "Copy Code"}
+                      </button>
+                    </div>
+                    <pre className="code-box"><code>{metaCode}</code></pre>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "tally" && (
+                <div className="tab-pane">
+                  <div className="pane-info">
+                    <h3>Sync via Tally.so Webhooks</h3>
+                    <p>
+                      Turn Tally.so form responses, employee surveys, feedback, and client requests into instantly searchable corporate knowledge.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>HMAC Signature Verification:</strong> Webhooks are secured with SHA-256 HMAC signatures to guarantee authentic payload verification.
+                    </p>
+                    <p style={{ marginTop: "12px" }}>
+                      <strong>Instant Markdown Translation:</strong> Complex Tally form questions, multi-select checkboxes, and text areas are structured into readable Markdown documents.
+                    </p>
+                    
+                    <div className="setup-steps" style={{ marginTop: "20px" }}>
+                      <div className="s-step"><span className="dot"></span> Open your Tally.so form settings and click Webhooks.</div>
+                      <div className="s-step"><span className="dot"></span> Add webhook endpoint URL: <code>/api/v1/integrations/tally/webhook</code>.</div>
+                      <div className="s-step"><span className="dot"></span> Paste your workspace signing secret.</div>
+                      <div className="s-step"><span className="dot"></span> Form submissions will automatically create grounded Markdown entries in Jua.</div>
+                    </div>
+                  </div>
+                  
+                  <div className="code-box-container">
+                    <div className="code-box-header">
+                      <span>Tally.so Webhook Handler (Python / FastAPI)</span>
+                      <button className="copy-btn" onClick={() => handleCopy(tallyCode, "tally")}>
+                        {copiedText === "tally" ? "✓ Copied" : "Copy Code"}
+                      </button>
+                    </div>
+                    <pre className="code-box"><code>{tallyCode}</code></pre>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
       </section>
 
+      {/* AVALANCHE CREDITS SECTION */}
       <section id="wallet">
         <div className="wrap wallet-grid">
           <div>
@@ -764,7 +1204,7 @@ async function handleOneDriveWebhook(notification) {
                 <div className="av" style={{ background: "#E84142" }}>C</div>
                 <div className="av" style={{ background: "#F5A623" }}>M</div>
               </div>
-              <div style={{ fontSize: "13.5px", color: "var(--muted)" }}>👥 <strong style={{ color: "var(--paper)" }}>Ceez</strong> has researched something similar — worth a quick sync?</div>
+              <div style={{ fontSize: "13.5px", color: "var(--muted)" }}>👥 <strong style={{ color: "var(--paper)" }}>Ceez (Finance Admin)</strong> has researched something similar — worth a quick sync?</div>
             </div>
           </div>
 
@@ -818,10 +1258,12 @@ async function handleOneDriveWebhook(notification) {
               </svg>
               Jua
             </div>
-            <p style={{ color: "var(--muted-2)", fontSize: "13px", marginTop: "8px", maxWidth: "340px" }}>The institutional brain. Grounded answers, governed access, paid on Avalanche.</p>
+            <p style={{ color: "var(--muted-2)", fontSize: "13px", marginTop: "8px", maxWidth: "340px" }}>The institutional brain. Grounded answers, department access control, paid on Avalanche.</p>
           </div>
           <div className="foot-links">
             <a href="#guardrail">Guardrails</a>
+            <a href="#departments">Departments</a>
+            <a href="#graph">Knowledge Graph</a>
             <a href="#privacy">Privacy</a>
             <a href="#analytics">Analytics</a>
             <a href="#integrations">Integrations</a>
