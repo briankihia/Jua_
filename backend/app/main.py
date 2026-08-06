@@ -60,6 +60,36 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+import traceback
+from fastapi import Request
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    origin = request.headers.get("origin", "N/A")
+    auth_hdr = "Present" if "authorization" in request.headers else "Missing"
+    print(f"[HTTP.REQ] {request.method} {request.url.path} | Origin: {origin} | Auth: {auth_hdr}")
+    try:
+        response = await call_next(request)
+        print(f"[HTTP.RES] {request.method} {request.url.path} -> Status {response.status_code}")
+        return response
+    except Exception as exc:
+        print(f"[HTTP.ERR] Exception on {request.method} {request.url.path}: {exc}")
+        traceback.print_exc()
+        raise exc
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    print(f"[GLOBAL_ERROR] Unhandled exception on {request.method} {request.url.path}: {exc}")
+    traceback.print_exc()
+    origin = request.headers.get("origin", "*")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal Server Error: {str(exc)}"},
+        headers={
+            "Access-Control-Allow-Origin": origin if origin != "N/A" else "*",
+            "Access-Control-Allow-Credentials": "true",
+        }
+    )
 
 @app.get("/")
 @app.get("/health")
@@ -805,6 +835,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
 
 @app.post("/query/stream")
 def query_stream(req: QueryRequest, user: User = Depends(current_user)):
+    print(f"[QUERY.STREAM] Received question='{req.question}' from user_id={user.id}, workspace_id={user.workspace_id}")
     check_agent_scope(user, "read")
     """Server-sent events: streams answer tokens, then a final event with sources."""
     thread_id = req.thread_id
@@ -816,21 +847,26 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
         return f"data: {json.dumps(payload)}\n\n"
 
     def gen():
-        with get_session() as s:
-            ws = s.get(Workspace, user.workspace_id)
-            check_and_rollover_billing_cycle(ws, s)
-            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-            if used >= ws.monthly_query_limit:
-                yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
-                return
+        print(f"[QUERY.STREAM.GEN] Starting SSE generation for thread_id={thread_id}")
+        try:
+            with get_session() as s:
+                ws = s.get(Workspace, user.workspace_id)
+                check_and_rollover_billing_cycle(ws, s)
+                used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+                if used >= ws.monthly_query_limit:
+                    print(f"[QUERY.STREAM.GEN] User {user.id} out of queries ({used}/{ws.monthly_query_limit})")
+                    yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
+                    return
 
-            non_private = [v for v in allowed_visibilities(user) if v != "private"]
-            hits = rag.retrieve(
-                req.question, user.workspace_id, user.id, non_private,
-                user_department_id=user.department_id,
-                search_scope=req.scope,
-                k=5, min_similarity=settings.pii_min_similarity,
-            )
+                non_private = [v for v in allowed_visibilities(user) if v != "private"]
+                print(f"[QUERY.STREAM.GEN] Executing RAG retrieval for question='{req.question}'...")
+                hits = rag.retrieve(
+                    req.question, user.workspace_id, user.id, non_private,
+                    user_department_id=user.department_id,
+                    search_scope=req.scope,
+                    k=5, min_similarity=settings.pii_min_similarity,
+                )
+                print(f"[QUERY.STREAM.GEN] RAG retrieval completed. Hits count: {len(hits)}")
             public_hits = [
                 h for h in hits
                 if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
@@ -939,6 +975,11 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 "credits_remaining": remaining,
                 "thread_id": thread_id,
             })
+        except Exception as err:
+            print(f"[QUERY.STREAM.GEN.ERROR] Exception during stream generation: {err}")
+            import traceback
+            traceback.print_exc()
+            yield sse({"type": "error", "message": f"Server error: {str(err)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -1033,32 +1074,39 @@ def history(thread_id: Optional[str] = None, user: User = Depends(current_user))
 
 @app.get("/threads")
 def get_threads(user: User = Depends(current_user)):
-    with get_session() as s:
-        msgs = s.exec(
-            select(ChatMessage)
-            .where(ChatMessage.user_id == user.id)
-            .order_by(ChatMessage.created_at.asc())
-        ).all()
-        
-        threads_dict = {}
-        for m in msgs:
-            if not m.thread_id:
-                continue
-            if m.thread_id not in threads_dict:
-                created_str = m.created_at.isoformat() if hasattr(m.created_at, "isoformat") else str(m.created_at or "")
-                threads_dict[m.thread_id] = {
-                    "id": m.thread_id,
-                    "title": m.content[:50] or "New Chat",
-                    "created_at": created_str,
-                }
-        
-        sorted_threads = sorted(
-            threads_dict.values(),
-            key=lambda t: t["created_at"] or "",
-            reverse=True
-        )
-        
-        return sorted_threads
+    print(f"[THREADS] Fetching threads for user_id={user.id}, email={user.email}")
+    try:
+        with get_session() as s:
+            msgs = s.exec(
+                select(ChatMessage)
+                .where(ChatMessage.user_id == user.id)
+                .order_by(ChatMessage.created_at.asc())
+            ).all()
+            
+            threads_dict = {}
+            for m in msgs:
+                if not m.thread_id:
+                    continue
+                if m.thread_id not in threads_dict:
+                    created_str = m.created_at.isoformat() if hasattr(m.created_at, "isoformat") else str(m.created_at or "")
+                    threads_dict[m.thread_id] = {
+                        "id": m.thread_id,
+                        "title": m.content[:50] or "New Chat",
+                        "created_at": created_str,
+                    }
+            
+            sorted_threads = sorted(
+                threads_dict.values(),
+                key=lambda t: t["created_at"] or "",
+                reverse=True
+            )
+            print(f"[THREADS] Returning {len(sorted_threads)} threads for user_id={user.id}")
+            return sorted_threads
+    except Exception as e:
+        print(f"[THREADS.ERROR] Failed to fetch threads for user_id={user.id}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
 
 # ----------------------------------------------------------------- payment ---
