@@ -1040,23 +1040,18 @@ def get_threads(user: User = Depends(current_user)):
             if not m.thread_id:
                 continue
             if m.thread_id not in threads_dict:
+                created_str = m.created_at.isoformat() if hasattr(m.created_at, "isoformat") else str(m.created_at or "")
                 threads_dict[m.thread_id] = {
                     "id": m.thread_id,
                     "title": m.content[:50] or "New Chat",
-                    "created_at": m.created_at,
+                    "created_at": created_str,
                 }
         
-        from datetime import datetime, timezone
-        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
         sorted_threads = sorted(
             threads_dict.values(),
-            key=lambda t: t["created_at"] or epoch,
+            key=lambda t: t["created_at"] or "",
             reverse=True
         )
-        
-        for t in sorted_threads:
-            if t["created_at"]:
-                t["created_at"] = t["created_at"].isoformat()
         
         return sorted_threads
 
