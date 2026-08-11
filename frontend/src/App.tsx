@@ -5,7 +5,7 @@ import Homepage from "./Homepage";
 
 type Source = { n: number; source: string; loc?: string; snippet: string; similarity?: number };
 type Msg = { role: "user" | "assistant"; content: string; sources?: Source[] };
-type Me = { id: number; name: string; role: string; email: string; workspace_id?: number };
+type Me = { id: number; name: string; role: string; email: string; workspace_id?: number; department_id?: number | null };
 type Thread = { id: string; title: string; created_at: string };
 type Doc = {
   id: number;
@@ -16,6 +16,7 @@ type Doc = {
   uploader: string;
   mine: boolean;
   chunks: number;
+  department_id?: number | null;
 };
 
 type AgentApiKeyResponse = {
@@ -191,82 +192,103 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
   }
 
   return (
-    <div className="auth-wrap">
-      <div className="panel auth-card">
-        <div className="brand" style={{ marginBottom: 6 }}>
-          <span className="dot" /> Jua
-        </div>
-        <div className="hint" style={{ marginBottom: 16 }}>
-          Ask your organisation anything. Cited answers, paid for on Avalanche.
-        </div>
-
-        <div className="tabs">
-          <button className={mode === "login" ? "tab active" : "tab"} onClick={() => { setMode("login"); setErr(""); setSuccessMsg(""); }}>
-            Log in
-          </button>
-          <button className={mode === "signup" ? "tab active" : "tab"} onClick={() => { setMode("signup"); setErr(""); setSuccessMsg(""); }}>
-            Sign up
-          </button>
-        </div>
-
-        {mode === "signup" && (
-          <>
-            <div className="field">
-              <label>Your name</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="field">
-              <label>Authorized Company</label>
-              <select
-                value={selectedCompanyId}
-                onChange={(e) => setSelectedCompanyId(Number(e.target.value))}
-                style={{ width: "100%", background: "var(--panel-2)", color: "var(--text)" }}
-              >
-                <option value="" disabled>-- Select Company --</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
-        )}
-        <div className="field">
-          <label>Email</label>
-          <input type="text" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Password</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
-          />
-        </div>
-        <button onClick={submit} disabled={busy} style={{ width: "100%" }}>
-          {busy ? "…" : mode === "login" ? "Log in" : "Sign up"}
-        </button>
-        {err && <div className="err">{err}</div>}
-        {successMsg && <div className="ok" style={{ color: "var(--good)" }}>{successMsg}</div>}
-
-        {demo.users.length > 0 && (
-          <>
-            <div className="divider" />
-            <div className="hint" style={{ marginBottom: 8 }}>
-              Or try the demo — one click logs you in as a Jua team member:
-            </div>
-            <div className="examples">
-              {demo.users.map((u) => (
-                <button key={u.email} className="example" disabled={busy} onClick={() => quick(u)}>
-                  {u.name} · <span style={{ color: "var(--muted)" }}>{u.role}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+    <div>
+      {/* Logo */}
+      <div className="auth-logo">
+        <svg className="auth-logo-mark" viewBox="0 0 100 100" fill="none">
+          <circle cx="50" cy="50" r="16" fill="#F5A623" />
+          <g stroke="#F5A623" strokeWidth="4" strokeLinecap="round">
+            <line x1="50" y1="8"  x2="50" y2="20" />
+            <line x1="50" y1="80" x2="50" y2="92" />
+            <line x1="8"  y1="50" x2="20" y2="50" />
+            <line x1="80" y1="50" x2="92" y2="50" />
+            <line x1="20" y1="20" x2="28" y2="28" />
+            <line x1="72" y1="72" x2="80" y2="80" />
+            <line x1="20" y1="80" x2="28" y2="72" />
+            <line x1="72" y1="28" x2="80" y2="20" />
+          </g>
+        </svg>
+        <span className="auth-logo-name">Jua</span>
       </div>
+      <p className="auth-tagline">
+        Ask your organisation anything. Cited answers, paid for on Avalanche.
+      </p>
+
+      {/* Tab switcher */}
+      <div className="auth-tabs">
+        <button
+          className={mode === "login" ? "auth-tab active" : "auth-tab"}
+          onClick={() => { setMode("login"); setErr(""); setSuccessMsg(""); }}
+        >
+          Log in
+        </button>
+        <button
+          className={mode === "signup" ? "auth-tab active" : "auth-tab"}
+          onClick={() => { setMode("signup"); setErr(""); setSuccessMsg(""); }}
+        >
+          Sign up
+        </button>
+      </div>
+
+      {/* Signup-only fields */}
+      {mode === "signup" && (
+        <>
+          <div className="auth-field">
+            <label>Your name</label>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Doe" />
+          </div>
+          <div className="auth-field">
+            <label>Company</label>
+            <select value={selectedCompanyId} onChange={(e) => setSelectedCompanyId(Number(e.target.value))}>
+              <option value="" disabled>— Select company —</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
+
+      {/* Common fields */}
+      <div className="auth-field">
+        <label>Email</label>
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
+      </div>
+      <div className="auth-field">
+        <label>Password</label>
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && submit()}
+          placeholder="••••••••"
+        />
+      </div>
+
+      <button className="auth-submit-btn" onClick={submit} disabled={busy}>
+        {busy ? "…" : mode === "login" ? "Log in" : "Create account"}
+      </button>
+
+      {err && <div className="auth-err">{err}</div>}
+      {successMsg && <div className="auth-ok">{successMsg}</div>}
+
+      {/* Demo quick-login */}
+      {demo.users.length > 0 && (
+        <>
+          <div className="auth-divider">
+            <span className="auth-divider-text">or try the demo</span>
+          </div>
+          <p className="auth-demo-hint">One click — log in as a Jua team member</p>
+          <div className="auth-demo-list">
+            {demo.users.map((u) => (
+              <button key={u.email} className="auth-demo-btn" disabled={busy} onClick={() => quick(u)}>
+                <span>{u.name}</span>
+                <span className="auth-demo-role">{u.role}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -299,10 +321,15 @@ function ChatApp({
   const [wallet, setWallet] = useState("");
   const [docVersion, setDocVersion] = useState(0);
   const [isPrivate, setIsPrivate] = useState(false);
+  const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
+  const [searchScope, setSearchScope] = useState("workspace");
+  const [uploadDeptId, setUploadDeptId] = useState<number | "">("");
+  const [newDeptName, setNewDeptName] = useState("");
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
-  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "super-admin" | "developer">("chat");
+  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "integrations" | "super-admin" | "developer">("chat");
+
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -316,6 +343,15 @@ function ChatApp({
       setThreads(list);
     } catch (e: any) {
       console.error("Failed to fetch threads:", e);
+    }
+  }
+
+  async function fetchDepartments() {
+    try {
+      const list = await api.getDepartments();
+      setDepartments(list);
+    } catch (e: any) {
+      console.error("Failed to fetch departments:", e);
     }
   }
 
@@ -356,6 +392,7 @@ function ChatApp({
 
   useEffect(() => {
     fetchThreads();
+    fetchDepartments();
     setActiveThreadId(null);
   }, [me.id]);
 
@@ -378,7 +415,7 @@ function ChatApp({
     setMessages((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "" }]);
     setQuestion("");
     try {
-      const res = await api.queryStream(q, isPrivate, activeThreadId || undefined);
+      const res = await api.queryStream(q, isPrivate, activeThreadId || undefined, searchScope);
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Request failed (${res.status})`);
@@ -504,14 +541,24 @@ function ChatApp({
             💳 Credits & Faucet
           </button>
           
+          {(me.role === "admin" || me.role === "management") && (
+            <button
+              className={`nav-item ${activeView === "integrations" ? "active" : ""}`}
+              onClick={() => { setActiveView("integrations"); setIsNavOpen(false); }}
+            >
+              🔌 Integrations Hub
+            </button>
+          )}
+
           {me.role === "admin" && (
             <button
               className={`nav-item ${activeView === "admin" ? "active" : ""}`}
               onClick={() => { setActiveView("admin"); setIsNavOpen(false); }}
             >
-              🛡️ Admin Panel
+              🛡️ Workspace Admin
             </button>
           )}
+
 
           {me.role === "super_admin" && (
             <button
@@ -581,12 +628,12 @@ function ChatApp({
           <div className="chat-view-container">
             {/* Left Pane: Threads Sidebar */}
             <div className={`threads-sidebar-drawer ${isHistoryOpen ? "open" : ""}`}>
-              <button onClick={startNewChat} style={{ width: "100%", justifyContent: "center", display: "flex", alignItems: "center", gap: 6 }}>
+              <button onClick={startNewChat} className="new-chat-btn">
                 ➕ New Chat
               </button>
-              <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, paddingRight: 4 }}>
+              <div className="threads-list">
                 {threads.length === 0 ? (
-                  <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", marginTop: 20 }}>
+                  <div className="no-threads">
                     No past chats
                   </div>
                 ) : (
@@ -594,24 +641,11 @@ function ChatApp({
                     <button
                       key={t.id}
                       onClick={() => selectThread(t.id)}
-                      className="example"
-                      style={{
-                        width: "100%",
-                        textAlign: "left",
-                        padding: "10px 12px",
-                        fontSize: 13,
-                        textOverflow: "ellipsis",
-                        overflow: "hidden",
-                        whiteSpace: "nowrap",
-                        display: "block",
-                        borderRadius: 8,
-                        transition: "all 0.2s ease",
-                        border: activeThreadId === t.id ? "1px solid var(--accent)" : "1px solid var(--border)",
-                        background: activeThreadId === t.id ? "rgba(232, 65, 66, 0.12)" : "var(--panel-2)",
-                        color: activeThreadId === t.id ? "#fff" : "var(--text)"
-                      }}
+                      className={`thread-item-btn ${activeThreadId === t.id ? "active" : ""}`}
+                      title={t.title}
                     >
-                      {t.title}
+                      <span className="thread-icon">💬</span>
+                      <span className="thread-title">{t.title}</span>
                     </button>
                   ))
                 )}
@@ -641,14 +675,17 @@ function ChatApp({
                   <div key={i} className={`msg ${m.role}`}>
                     {m.content || (asking && i === messages.length - 1 ? <Typing /> : "")}
                     {m.sources && m.sources.length > 0 && (
-                      <div className="sources">
-                        {m.sources.map((s) => (
-                          <span className="chip" key={s.n} title={s.snippet}>
-                            [{s.n}] <b>{s.source}</b>
-                            {s.loc ? ` › ${s.loc}` : ""}
-                          </span>
-                        ))}
-                      </div>
+                      <>
+                        {"\n\n"}
+                        <div className="sources">
+                          {m.sources.map((s) => (
+                            <span className="chip" key={s.n} title={s.snippet}>
+                              [{s.n}] <b>{s.source}</b>
+                              {s.loc ? ` › ${s.loc}` : ""}
+                            </span>
+                          ))}
+                        </div>
+                      </>
                     )}
                   </div>
                 ))}
@@ -672,17 +709,47 @@ function ChatApp({
                     {asking ? "…" : "Ask"}
                   </button>
                 </div>
-                <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}>
-                  <input
-                    type="checkbox"
-                    id="private-chat-toggle"
-                    checked={isPrivate}
-                    onChange={(e) => setIsPrivate(e.target.checked)}
-                    style={{ cursor: "pointer" }}
-                  />
-                  <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
-                    Keep this query private (do not share research with peers)
-                  </label>
+                <div className="composer-options" style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, fontSize: 13, color: "#666" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="checkbox"
+                      id="private-chat-toggle"
+                      checked={isPrivate}
+                      onChange={(e) => setIsPrivate(e.target.checked)}
+                      style={{ cursor: "pointer" }}
+                    />
+                    <label htmlFor="private-chat-toggle" style={{ cursor: "pointer", userSelect: "none" }}>
+                      Keep this query private (do not share research with peers)
+                    </label>
+                  </div>
+                  {me && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ fontSize: 13, color: "#666" }}>Search scope:</span>
+                      <select
+                        value={searchScope}
+                        onChange={(e) => setSearchScope(e.target.value)}
+                        style={{
+                          padding: "2px 6px",
+                          fontSize: 12,
+                          borderRadius: 4,
+                          border: "1px solid var(--border)",
+                          background: "var(--bg-card)",
+                          color: "var(--text-main)",
+                          outline: "none",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <option value="workspace">🌐 Entire Workspace</option>
+                        {(() => {
+                          const myDeptName = departments.find(d => d.id === me.department_id)?.name;
+                          return myDeptName ? (
+                            <option value="department">📁 {myDeptName} Department</option>
+                          ) : null;
+                        })()}
+                        <option value="private">🔒 My Private Space</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
                 {error && <div className="err">{error}</div>}
               </div>
@@ -692,7 +759,7 @@ function ChatApp({
 
         {activeView === "docs" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-            <UploadPanel onDone={() => setDocVersion((v) => v + 1)} />
+            <UploadPanel departments={departments} me={me} onDone={() => setDocVersion((v) => v + 1)} />
             <DocumentsPanel
               me={me}
               version={docVersion}
@@ -727,8 +794,9 @@ function ChatApp({
                 📊 View Company Analytics
               </button>
             </div>
-            <WorkspaceUsersPanel currentUserId={me.id} />
+            <WorkspaceUsersPanel currentUserId={me.id} departments={departments} fetchDepartments={fetchDepartments} />
             {showAnalytics && (
+
               <WorkspaceAnalyticsDrawer
                 workspaceId={me.workspace_id || 0}
                 onClose={() => setShowAnalytics(false)}
@@ -738,7 +806,13 @@ function ChatApp({
           </div>
         )}
 
+
+        {activeView === "integrations" && (me.role === "admin" || me.role === "management") && (
+          <IntegrationsHubPanel me={me} />
+        )}
+
         {activeView === "super-admin" && me.role === "super_admin" && (
+
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <SystemAdminPanel />
           </div>
@@ -757,6 +831,8 @@ function ChatApp({
             <button className="modal-close" onClick={() => setEditingDocId(null)}>×</button>
             <DocumentEditor
               docId={editingDocId}
+              departments={departments}
+              me={me}
               onClose={() => setEditingDocId(null)}
               onSaved={() => setDocVersion((v) => v + 1)}
             />
@@ -778,9 +854,10 @@ function Typing() {
 }
 
 // ========================================================= UploadPanel ===
-function UploadPanel({ onDone }: { onDone: () => void }) {
+function UploadPanel({ departments, me, onDone }: { departments: { id: number; name: string }[]; me: Me; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [visibility, setVisibility] = useState("private");
+  const [departmentId, setDepartmentId] = useState<number | "">(me.department_id || "");
   const [isPersonal, setIsPersonal] = useState(false);
   const [participants, setParticipants] = useState("");
   const [busy, setBusy] = useState(false);
@@ -794,6 +871,9 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("visibility", visibility);
+      if (visibility === "department" && departmentId) {
+        fd.append("department_id", String(departmentId));
+      }
       fd.append("is_personal", String(isPersonal));
       fd.append("participants", participants);
       const fname = file.name;
@@ -825,8 +905,36 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
           <option value="private">Private (just me)</option>
           <option value="management">Management</option>
           <option value="workspace">Whole workspace</option>
+          <option value="department">Department specific</option>
         </select>
       </div>
+      {visibility === "department" && (
+        <div className="field">
+          <label>Department</label>
+          {me.role === "admin" || me.role === "management" ? (
+            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">-- Select Department --</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div style={{
+              padding: "8px 12px",
+              borderRadius: 6,
+              border: "1px solid var(--border)",
+              background: "rgba(255, 255, 255, 0.05)",
+              fontSize: 13,
+              fontWeight: 600,
+              color: "var(--text-main)"
+            }}>
+              📁 {departments.find((d) => d.id === me.department_id)?.name || "Unassigned"}
+            </div>
+          )}
+        </div>
+      )}
       <div className="field">
         <label className="row">
           <input type="checkbox" checked={isPersonal} onChange={(e) => setIsPersonal(e.target.checked)} />
@@ -2079,9 +2187,18 @@ interface WorkspaceUser {
   status: string;
   wallet_address: string;
   created_at: string | null;
+  department_id?: number | null;
 }
 
-function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
+function WorkspaceUsersPanel({
+  currentUserId,
+  departments,
+  fetchDepartments,
+}: {
+  currentUserId: number;
+  departments: { id: number; name: string }[];
+  fetchDepartments: () => Promise<void>;
+}) {
   const [users, setUsers] = useState<WorkspaceUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -2092,7 +2209,12 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
   const [editUserName, setEditUserName] = useState("");
   const [editUserRole, setEditUserRole] = useState("");
   const [editUserStatus, setEditUserStatus] = useState("");
+  const [editUserDeptId, setEditUserDeptId] = useState<number | "">("");
   const [savingUser, setSavingUser] = useState(false);
+
+  // Department creation state
+  const [newDeptName, setNewDeptName] = useState("");
+  const [creatingDept, setCreatingDept] = useState(false);
 
   // Approval actions state
   const [busyActionId, setBusyActionId] = useState<number | null>(null);
@@ -2172,6 +2294,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
         name: editUserName.trim(),
         role: editUserRole,
         status: editUserStatus,
+        department_id: editUserDeptId ? Number(editUserDeptId) : null,
       });
       setSuccess(`Updated details for "${editUserName}" successfully!`);
       setEditingUser(null);
@@ -2188,6 +2311,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
     setEditUserName(u.name);
     setEditUserRole(u.role);
     setEditUserStatus(u.status);
+    setEditUserDeptId(u.department_id || "");
     setError("");
     setSuccess("");
   }
@@ -2206,6 +2330,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
         name: u.name,
         role: u.role,
         status: newStatus,
+        department_id: u.department_id,
       });
       setSuccess(`Account for "${u.name}" has been ${newStatus === "suspended" ? "suspended" : "activated"}!`);
       await load();
@@ -2213,6 +2338,23 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
       setError(`Failed to update user status: ${e.message}`);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateDept() {
+    if (!newDeptName.trim()) return;
+    setCreatingDept(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api.createDepartment(newDeptName.trim());
+      setSuccess(`Department "${newDeptName.trim()}" created successfully ✓`);
+      setNewDeptName("");
+      await fetchDepartments();
+    } catch (e: any) {
+      setError(`Failed to create department: ${e.message}`);
+    } finally {
+      setCreatingDept(false);
     }
   }
 
@@ -2265,6 +2407,7 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
               <tr>
                 <th>Name</th>
                 <th>Email</th>
+                <th>Department</th>
                 <th>Role</th>
                 <th>Status</th>
                 <th style={{ textAlign: "right" }}>Actions</th>
@@ -2274,10 +2417,12 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
               {activeOrSuspendedUsers.map((u) => {
                 const isSelf = u.id === currentUserId;
                 const isSuspended = u.status === "suspended";
+                const userDept = departments.find(d => d.id === u.department_id)?.name || "None";
                 return (
                   <tr key={u.id}>
                     <td style={{ fontWeight: 600 }}>{u.name} {isSelf && <span style={{ color: "var(--muted)", fontWeight: "normal", fontSize: 11 }}>(you)</span>}</td>
                     <td style={{ fontSize: 13, color: "var(--muted)" }}>{u.email}</td>
+                    <td style={{ fontSize: 13, fontWeight: u.department_id ? 600 : "normal" }}>📁 {userDept}</td>
                     <td>
                       <span className={`badge tier-${u.role === "admin" ? "org" : u.role === "management" ? "pro" : "free"}`}>
                         {u.role}
@@ -2328,6 +2473,42 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
         )}
       </div>
 
+      {/* 3. Department Management */}
+      <div className="panel">
+        <h3>Department Management</h3>
+        <div style={{ display: "flex", gap: 10, marginBottom: 15 }}>
+          <input
+            type="text"
+            placeholder="e.g. Sales, Legal, Operations"
+            value={newDeptName}
+            onChange={(e) => setNewDeptName(e.target.value)}
+            style={{ flex: 1 }}
+            disabled={creatingDept}
+          />
+          <button
+            onClick={handleCreateDept}
+            disabled={!newDeptName.trim() || creatingDept}
+            style={{ height: "auto" }}
+          >
+            {creatingDept ? "Creating…" : "Create Department"}
+          </button>
+        </div>
+        <div>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Workspace Departments:</span>
+          {departments.length === 0 ? (
+            <div className="hint" style={{ marginTop: 6 }}>No departments defined yet.</div>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+              {departments.map((d) => (
+                <span key={d.id} className="badge tier-free" style={{ padding: "4px 10px", fontSize: 12 }}>
+                  📁 {d.name}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {error && <div className="err" style={{ padding: "10px 14px", borderRadius: 8 }}>{error}</div>}
       {success && <div className="ok" style={{ padding: "10px 14px", borderRadius: 8 }}>{success}</div>}
 
@@ -2360,6 +2541,21 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
                   <option value="member">Member (read only/personal upload)</option>
                   <option value="management">Management (leads/managers)</option>
                   <option value="admin">Workspace Admin (full settings/approvals)</option>
+                </select>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>Department</label>
+                <select
+                  value={editUserDeptId}
+                  onChange={(e) => setEditUserDeptId(e.target.value ? Number(e.target.value) : "")}
+                >
+                  <option value="">No Department</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -2398,13 +2594,24 @@ function WorkspaceUsersPanel({ currentUserId }: { currentUserId: number }) {
 
 
 // ======================================================== DocumentGraph ===
-type GraphNode = { id: number; label: string; visibility: string; x: number; y: number; vx?: number; vy?: number };
-type GraphLink = { source: number; target: number };
+type GraphNode = {
+  id: number;
+  label: string;
+  visibility: string;
+  x: number;
+  y: number;
+  vx?: number;
+  vy?: number;
+  department_id?: number | null;
+  department_name?: string | null;
+};
+type GraphLink = { source: number; target: number; relation_type?: string; weight?: number; provenance?: string | null };
 
 function DocumentGraph() {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [links, setLinks] = useState<GraphLink[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
 
   useEffect(() => {
     api.graph()
@@ -2431,7 +2638,8 @@ function DocumentGraph() {
       setNodes((prevNodes) => {
         const nextNodes = prevNodes.map((n) => ({ ...n, vx: 0, vy: 0 }));
 
-        // Repulsion
+        // Repulsion: Strong linear repulsion to prevent overlap
+        const minDist = 85;
         for (let i = 0; i < nextNodes.length; i++) {
           for (let j = i + 1; j < nextNodes.length; j++) {
             const n1 = nextNodes[i];
@@ -2439,8 +2647,8 @@ function DocumentGraph() {
             const dx = n2.x - n1.x;
             const dy = n2.y - n1.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            if (dist < 200) {
-              const force = 300 / (dist * dist);
+            if (dist < minDist) {
+              const force = (minDist - dist) * 0.25; // Linear spring push
               const fx = (dx / dist) * force;
               const fy = (dy / dist) * force;
               n1.vx -= fx;
@@ -2451,7 +2659,7 @@ function DocumentGraph() {
           }
         }
 
-        // Attraction
+        // Attraction along links: Keep connected documents close, but not squished
         links.forEach((link) => {
           const sourceNode = nextNodes.find((n) => n.id === link.source);
           const targetNode = nextNodes.find((n) => n.id === link.target);
@@ -2459,8 +2667,8 @@ function DocumentGraph() {
             const dx = targetNode.x - sourceNode.x;
             const dy = targetNode.y - sourceNode.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const targetDist = 90;
-            const k = 0.04;
+            const targetDist = 110; // Spaced out links
+            const k = 0.035;
             const force = (dist - targetDist) * k;
             const fx = (dx / dist) * force;
             const fy = (dy / dist) * force;
@@ -2471,15 +2679,47 @@ function DocumentGraph() {
           }
         });
 
-        // Center attraction / gravity
+        // Clustered gravity: Pull nodes toward their respective visibility/department quadrants
+        const uniqueDeptIds = Array.from(
+          new Set(
+            nextNodes
+              .map((n) => n.department_id)
+              .filter((id): id is number => id !== null && id !== undefined)
+          )
+        );
+
         nextNodes.forEach((n) => {
-          const dx = width / 2 - n.x;
-          const dy = height / 2 - n.y;
-          n.vx += dx * 0.005;
-          n.vy += dy * 0.005;
+          let targetX = width / 2;
+          let targetY = height / 2;
+
+          if (n.visibility === "private") {
+            // Cluster private notes in the top-left quadrant
+            targetX = width * 0.22;
+            targetY = height * 0.22;
+          } else if (n.visibility === "management") {
+            // Cluster management notes in the top-right quadrant
+            targetX = width * 0.78;
+            targetY = height * 0.22;
+          } else if (n.visibility === "department" && n.department_id !== null && n.department_id !== undefined) {
+            // Distribute departments in a circle around the center-top area
+            const deptIdx = uniqueDeptIds.indexOf(n.department_id);
+            const numDepts = uniqueDeptIds.length || 1;
+            const angle = (deptIdx / numDepts) * 2 * Math.PI;
+            targetX = width / 2 + Math.cos(angle) * 125;
+            targetY = height / 2 + Math.sin(angle) * 125 + 30;
+          } else {
+            // General workspace notes stay in the center-bottom area
+            targetX = width / 2;
+            targetY = height * 0.7;
+          }
+
+          const dx = targetX - n.x;
+          const dy = targetY - n.y;
+          n.vx += dx * 0.015; // Gentle pull so repulsion has room to spread titles out
+          n.vy += dy * 0.015;
         });
 
-        // Apply
+        // Apply velocities with boundaries
         return nextNodes.map((n) => {
           const newX = Math.max(25, Math.min(width - 25, n.x + (n.vx || 0)));
           const newY = Math.max(25, Math.min(height - 25, n.y + (n.vy || 0)));
@@ -2501,44 +2741,101 @@ function DocumentGraph() {
           const source = nodes.find((n) => n.id === l.source);
           const target = nodes.find((n) => n.id === l.target);
           if (!source || !target) return null;
+          const isHighlighted = hoveredId !== null && (source.id === hoveredId || target.id === hoveredId);
+          
+          let strokeColor = "#10B981"; // WIKI_LINK (Emerald)
+          let dashArray = "none";
+          if (l.relation_type === "ENTITY_COREF") {
+            strokeColor = "#F5A623"; // ENTITY_COREF (Amber)
+            dashArray = "4, 4";
+          } else if (l.relation_type === "SIMILAR_TO") {
+            strokeColor = "#06B6D4"; // SIMILAR_TO (Cyan)
+            dashArray = "2, 2";
+          }
+
           return (
-            <line
-              key={idx}
-              x1={source.x}
-              y1={source.y}
-              x2={target.x}
-              y2={target.y}
-              stroke="var(--accent)"
-              strokeWidth="2"
-              strokeOpacity="0.4"
-            />
+            <g key={idx}>
+              <line
+                x1={source.x}
+                y1={source.y}
+                x2={target.x}
+                y2={target.y}
+                stroke={strokeColor}
+                strokeDasharray={dashArray}
+                strokeWidth={isHighlighted ? "3" : "1.5"}
+                strokeOpacity={hoveredId !== null ? (isHighlighted ? "0.9" : "0.05") : "0.5"}
+                style={{ transition: "stroke-width 0.15s ease, stroke-opacity 0.15s ease" }}
+              />
+              <title>{l.provenance || `${l.relation_type || 'Link'} (weight ${l.weight || 1.0})`}</title>
+            </g>
           );
         })}
 
-        {nodes.map((n) => (
-          <g key={n.id} transform={`translate(${n.x}, ${n.y})`}>
-            <circle
-              r="10"
-              fill={n.visibility === "private" ? "#F5A623" : n.visibility === "management" ? "#D0021B" : "#4A90E2"}
-              stroke="#fff"
-              strokeWidth="2.5"
-            />
-            <text
-              y="-14"
-              textAnchor="middle"
-              fill="var(--text)"
-              fontSize="11px"
-              fontWeight="600"
-              style={{ pointerEvents: "none", paintOrder: "stroke", stroke: "var(--bg)", strokeWidth: 3 }}
+        {nodes.map((n) => {
+          const isHovered = hoveredId === n.id;
+          const isConnectedNeighbor = hoveredId !== null && links.some(
+            (l) => (l.source === hoveredId && l.target === n.id) || (l.target === hoveredId && l.source === n.id)
+          );
+          const isFaded = hoveredId !== null && !isHovered && !isConnectedNeighbor;
+
+          return (
+            <g
+              key={n.id}
+              transform={`translate(${n.x}, ${n.y})`}
+              onMouseEnter={() => setHoveredId(n.id)}
+              onMouseLeave={() => setHoveredId(null)}
+              style={{ transition: "transform 0.15s ease" }}
             >
-              {n.label}
-            </text>
-          </g>
-        ))}
+              <title>
+                {n.label} ({n.visibility} doc)
+                {n.department_name ? `\nDepartment: ${n.department_name}` : ""}
+              </title>
+              <circle
+                r={isHovered ? 13 : 10}
+                fill={
+                  n.visibility === "private"
+                    ? "#F5A623"
+                    : n.visibility === "management"
+                    ? "#D0021B"
+                    : n.visibility === "department"
+                    ? "#10B981"
+                    : "#4A90E2"
+                }
+                stroke="#fff"
+                strokeWidth="2.5"
+                opacity={isFaded ? 0.25 : 1}
+                style={{
+                  cursor: "pointer",
+                  transition: "r 0.15s ease, opacity 0.15s ease",
+                }}
+              />
+              <text
+                y={isHovered ? "-18" : "-14"}
+                textAnchor="middle"
+                fill="var(--text)"
+                fontSize={isHovered ? "12px" : "10px"}
+                fontWeight="600"
+                opacity={isFaded ? 0.15 : 0.85}
+                style={{
+                  pointerEvents: "none",
+                  paintOrder: "stroke",
+                  stroke: "var(--bg)",
+                  strokeWidth: 3,
+                  transition: "font-size 0.15s ease, opacity 0.15s ease, y 0.15s ease",
+                }}
+              >
+                {n.label}
+              </text>
+            </g>
+          );
+        })}
       </svg>
-      <div style={{ display: "flex", gap: 12, justifyContent: "center", fontSize: 11, marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 12, justifyContent: "center", fontSize: 11, marginTop: 12, flexWrap: "wrap" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#4A90E2" }} /> Workspace
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#10B981" }} /> Department
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#D0021B" }} /> Management
@@ -2546,24 +2843,40 @@ function DocumentGraph() {
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#F5A623" }} /> Private
         </span>
+        <span style={{ borderLeft: "1px solid var(--border)", paddingLeft: 8, marginLeft: 4 }} />
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 14, height: 2, background: "#10B981" }} /> Wiki Link
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 14, height: 2, background: "#F5A623", borderTop: "1px dashed #F5A623" }} /> Shared Entity
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ display: "inline-block", width: 14, height: 2, background: "#06B6D4", borderTop: "1px dotted #06B6D4" }} /> Semantic Similar
+        </span>
       </div>
     </div>
   );
 }
 
+
 // ======================================================= DocumentEditor ===
 function DocumentEditor({
   docId,
+  departments,
+  me,
   onClose,
   onSaved,
 }: {
   docId: number | "new";
+  departments: { id: number; name: string }[];
+  me: Me;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [source, setSource] = useState("");
   const [content, setContent] = useState("");
   const [visibility, setVisibility] = useState("private");
+  const [departmentId, setDepartmentId] = useState<number | "">(me.department_id || "");
   const [isPersonal, setIsPersonal] = useState(false);
   const [participants, setParticipants] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2577,6 +2890,7 @@ function DocumentEditor({
           setSource(doc.source);
           setContent(doc.content);
           setVisibility(doc.visibility);
+          setDepartmentId(doc.department_id || "");
           setIsPersonal(doc.is_personal);
           setParticipants(doc.participants || "");
         })
@@ -2589,11 +2903,18 @@ function DocumentEditor({
     setErr("");
     setBusy(true);
     try {
+      const payload = {
+        content,
+        visibility,
+        is_personal: isPersonal,
+        participants,
+        department_id: visibility === "department" && departmentId ? Number(departmentId) : null,
+      };
       if (docId === "new") {
         if (!source.trim()) throw new Error("Please enter a filename.");
-        await api.createDoc({ source, content, visibility, is_personal: isPersonal, participants });
+        await api.createDoc({ source, ...payload });
       } else {
-        await api.updateDocText(docId, { content, visibility, is_personal: isPersonal, participants });
+        await api.updateDocText(docId, payload);
       }
       onSaved();
       onClose();
@@ -2611,10 +2932,10 @@ function DocumentEditor({
         <div className="field" style={{ marginBottom: 12 }}>
           <label>Filename (e.g. travel_policy.md)</label>
           <input
-            type="text"
-            placeholder="travel_policy.md"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
+              type="text"
+              placeholder="travel_policy.md"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
           />
         </div>
       )}
@@ -2653,8 +2974,38 @@ function DocumentEditor({
           <option value="private">Private (just me)</option>
           <option value="management">Management</option>
           <option value="workspace">Whole workspace</option>
+          <option value="department">Department specific</option>
         </select>
       </div>
+
+      {visibility === "department" && (
+        <div className="field" style={{ marginBottom: 12 }}>
+          <label>Department</label>
+          {me.role === "admin" || me.role === "management" ? (
+            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">-- Select Department --</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div style={{
+              padding: "8px 12px",
+              borderRadius: 6,
+              border: "1px solid var(--border)",
+              background: "rgba(255, 255, 255, 0.05)",
+              fontSize: 13,
+              fontWeight: 600,
+              color: "var(--text-main)"
+            }}>
+              📁 {departments.find((d) => d.id === departmentId)?.name || "Unassigned"}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="field" style={{ marginBottom: 12 }}>
         <label className="row">
           <input type="checkbox" checked={isPersonal} onChange={(e) => setIsPersonal(e.target.checked)} />
@@ -3063,3 +3414,743 @@ function AgentApiKeysPanel({ me }: { me: Me }) {
     </div>
   );
 }
+
+// ==================================================== TallyIntegrationPanel ===
+function TallyIntegrationPanel({ me }: { me: Me }) {
+  const [config, setConfig] = useState<{
+    webhook_secret: string;
+    department_id: number | null;
+    default_visibility: string;
+    is_active: boolean;
+  }>({
+    webhook_secret: "",
+    department_id: null,
+    default_visibility: "workspace",
+    is_active: true,
+  });
+  const [logs, setLogs] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+  const webhookUrl = `${backendBase}/api/v1/integrations/tally/webhook?workspace_id=${me.workspace_id || 1}&secret=${encodeURIComponent(config.webhook_secret)}`;
+
+  async function load() {
+    setLoading(true);
+    setMsg("");
+    try {
+      const data = await api.getTallyConfig();
+      if (data.config) {
+        setConfig({
+          webhook_secret: data.config.webhook_secret || "",
+          department_id: data.config.department_id || null,
+          default_visibility: data.config.default_visibility || "workspace",
+          is_active: data.config.is_active ?? true,
+        });
+      }
+      setDepartments(data.departments || []);
+      setLogs(data.logs || []);
+    } catch (e: any) {
+      setMsg(`Failed to load Tally settings: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setMsg("");
+    try {
+      await api.updateTallyConfig(config);
+      setMsg("✅ Tally integration settings saved successfully!");
+      load();
+    } catch (e: any) {
+      setMsg(`❌ Error saving Tally settings: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div>
+          <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+            📝 Tally Forms Integration
+          </h3>
+          <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+            Ingest live Tally form submissions directly into your workspace knowledge base.
+          </p>
+        </div>
+        <button className="secondary" onClick={load} disabled={loading} style={{ height: "auto", padding: "6px 12px", fontSize: 12 }}>
+          🔄 Refresh
+        </button>
+      </div>
+
+      {msg && (
+        <div style={{ padding: "10px 14px", borderRadius: 6, fontSize: 13, background: msg.startsWith("✅") ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)", border: `1px solid ${msg.startsWith("✅") ? "#10B981" : "#EF4444"}` }}>
+          {msg}
+        </div>
+      )}
+
+      {loading ? (
+        <div style={{ fontSize: 13, opacity: 0.7 }}>Loading Tally settings...</div>
+      ) : (
+        <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <label style={{ fontSize: 14, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={config.is_active}
+                onChange={(e) => setConfig({ ...config, is_active: e.target.checked })}
+              />
+              Enable Tally Webhook Receiver
+            </label>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              Generated Webhook URL (Paste into Tally Form Settings ➔ Webhooks):
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type="text"
+                readOnly
+                value={webhookUrl}
+                style={{ flex: 1, fontFamily: "monospace", fontSize: 12, background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  navigator.clipboard.writeText(webhookUrl);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                style={{ height: "auto", padding: "6px 14px", fontSize: 12 }}
+              >
+                {copied ? "Copied! ✓" : "Copy URL"}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Webhook Secret / Token:
+              </label>
+              <input
+                type="text"
+                value={config.webhook_secret}
+                onChange={(e) => setConfig({ ...config, webhook_secret: e.target.value })}
+                placeholder="Enter secret key..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Target Department Scope:
+              </label>
+              <select
+                value={config.department_id === null ? "" : config.department_id}
+                onChange={(e) => setConfig({ ...config, department_id: e.target.value === "" ? null : Number(e.target.value) })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="">-- No Department (Workspace Level) --</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    📁 {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Default Document Visibility:
+              </label>
+              <select
+                value={config.default_visibility}
+                onChange={(e) => setConfig({ ...config, default_visibility: e.target.value })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="workspace">🌐 Workspace (Everyone)</option>
+                <option value="department">📁 Department Only</option>
+                <option value="management">👔 Management Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="submit" disabled={saving} style={{ padding: "8px 20px", fontSize: 13 }}>
+              {saving ? "Saving..." : "Save Tally Configuration"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,0.1)", margin: "10px 0" }} />
+
+      <div>
+        <h4 style={{ margin: "0 0 10px", fontSize: 14 }}>Recent Tally Submissions Log</h4>
+        {logs.length === 0 ? (
+          <p style={{ fontSize: 13, opacity: 0.6 }}>No Tally form submissions received yet.</p>
+        ) : (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.1)", textAlign: "left" }}>
+                <th style={{ padding: "6px 8px" }}>Form Name</th>
+                <th style={{ padding: "6px 8px" }}>Response ID</th>
+                <th style={{ padding: "6px 8px" }}>Status</th>
+                <th style={{ padding: "6px 8px" }}>Received At</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((log) => (
+                <tr key={log.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <td style={{ padding: "6px 8px", fontWeight: 600 }}>{log.form_name}</td>
+                  <td style={{ padding: "6px 8px", fontFamily: "monospace", opacity: 0.8 }}>{log.response_id}</td>
+                  <td style={{ padding: "6px 8px" }}>
+                    <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                      {log.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: "6px 8px", opacity: 0.7 }}>
+                    {log.created_at ? new Date(log.created_at).toLocaleString() : "-"}
+                  </td>
+                </tr>
+              ))}
+
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+
+// ====================================================== IntegrationsHubPanel ===
+function IntegrationsHubPanel({ me }: { me: Me }) {
+  const [selectedTab, setSelectedTab] = useState<"tally" | "twilio" | "meta" | "linkedin" | "drives">("tally");
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {/* Header Banner */}
+      <div className="panel" style={{ background: "linear-gradient(135deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.9))", border: "1px solid rgba(255, 255, 255, 0.1)" }}>
+        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, display: "flex", alignItems: "center", gap: 10 }}>
+          🔌 External Integrations Hub
+        </h2>
+        <p style={{ margin: "6px 0 0", fontSize: 13, opacity: 0.8, maxWidth: 750 }}>
+          Connect live webhooks, form builders, customer messaging channels, and marketing platforms to feed operational data into your organisation's grounded AI Brain.
+        </p>
+      </div>
+
+      {/* Integration Nav Tabs */}
+      <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+        <button
+          className={selectedTab === "tally" ? "" : "secondary"}
+          onClick={() => setSelectedTab("tally")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          📝 Tally Forms
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 10, fontWeight: 600 }}>Active</span>
+        </button>
+
+        <button
+          className={selectedTab === "twilio" ? "" : "secondary"}
+          onClick={() => setSelectedTab("twilio")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          📞 Twilio (SMS & Voice)
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(245,158,11,0.2)", color: "#F59E0B", fontSize: 10, fontWeight: 600 }}>Planned</span>
+        </button>
+
+        <button
+          className={selectedTab === "meta" ? "" : "secondary"}
+          onClick={() => setSelectedTab("meta")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          📊 Meta Business Ads
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 10, fontWeight: 600 }}>Active</span>
+
+        </button>
+
+        <button
+          className={selectedTab === "linkedin" ? "" : "secondary"}
+          onClick={() => setSelectedTab("linkedin")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          💼 LinkedIn Backend
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(245,158,11,0.2)", color: "#F59E0B", fontSize: 10, fontWeight: 600 }}>Planned</span>
+        </button>
+
+        <button
+          className={selectedTab === "drives" ? "" : "secondary"}
+          onClick={() => setSelectedTab("drives")}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontSize: 13 }}
+        >
+          ☁️ Cloud Storage & Git
+          <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(59,130,246,0.2)", color: "#60A5FA", fontSize: 10, fontWeight: 600 }}>Connected</span>
+        </button>
+      </div>
+
+      {/* Tab Panels */}
+      {selectedTab === "tally" && (
+        <TallyIntegrationPanel me={me} />
+      )}
+
+      {selectedTab === "twilio" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                📞 Twilio Messaging & Call Logs Integration
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Ingest customer WhatsApp messages, SMS logs, and AI call transcripts into your knowledge base with automated PII masking.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(245,158,11,0.15)", border: "1px solid #F59E0B", color: "#F59E0B", fontSize: 12, fontWeight: 600 }}>
+              Architecture Ready
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>📥 Data Ingestion Channels</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>Twilio Voice Call Transcripts & Summaries</li>
+                <li>WhatsApp Business Support Conversation Exports</li>
+                <li>Customer Inquiry SMS Logs & Alert Notifications</li>
+              </ul>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>🔒 Privacy & Governance Controls</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>Automated PII detection & masking for phone numbers and names</li>
+                <li>Department scoping (assigned to Customer Support / IT)</li>
+                <li>Role-based query retrieval filters</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedTab === "meta" && (
+        <MetaIntegrationPanel me={me} />
+      )}
+
+
+      {selectedTab === "linkedin" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                💼 LinkedIn Marketing & Company Page Analytics
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Connect your LinkedIn Developer app to analyze B2B post engagement, page growth, and Lead Gen Form responses.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(245,158,11,0.15)", border: "1px solid #F59E0B", color: "#F59E0B", fontSize: 12, fontWeight: 600 }}>
+              Architecture Ready
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>📢 Content & Page Engagement</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>LinkedIn Page Analytics & Share Metrics API</li>
+                <li>Top performing post analysis & audience growth insights</li>
+                <li>Automated weekly engagement performance summaries</li>
+              </ul>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>💼 B2B Lead Generation Forms</h4>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, opacity: 0.8, lineHeight: 1.6 }}>
+                <li>LinkedIn Marketing Developer Platform API</li>
+                <li>Ingestion of Lead Gen Form submissions into RAG</li>
+                <li>Department & Management restricted access controls</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedTab === "drives" && (
+        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                ☁️ Cloud Storage & Git Repositories
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+                Manage static & dynamic document storage connectors configured for your workspace knowledge library.
+              </p>
+            </div>
+            <span style={{ padding: "4px 10px", borderRadius: 6, background: "rgba(59,130,246,0.15)", border: "1px solid #3B82F6", color: "#60A5FA", fontSize: 12, fontWeight: 600 }}>
+              Active (Document Storage)
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginTop: 10 }}>
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                📁 Google Drive
+              </h4>
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 10px" }}>
+                Auto-sync corporate Google Docs, PDFs, and Sheets.
+              </p>
+              <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                Connected
+              </span>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                📘 Microsoft OneDrive
+              </h4>
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 10px" }}>
+                Sync Word documents, PowerPoint slides, and PDFs.
+              </p>
+              <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                Connected
+              </span>
+            </div>
+
+            <div style={{ background: "rgba(0,0,0,0.2)", padding: 16, borderRadius: 8, border: "1px solid rgba(255,255,255,0.05)" }}>
+              <h4 style={{ margin: "0 0 8px", fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                🐙 GitHub Repositories
+              </h4>
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 10px" }}>
+                Ingest codebase Markdown docs, READMEs, and wikis.
+              </p>
+              <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                Connected
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ===================================================== MetaIntegrationPanel ===
+function MetaIntegrationPanel({ me }: { me: Me }) {
+  const [config, setConfig] = useState<{
+    ad_account_id: string;
+    access_token: string;
+    verify_token: string;
+    app_secret: string;
+    department_id: number | null;
+    default_visibility: string;
+    is_active: boolean;
+  }>({
+    ad_account_id: "",
+    access_token: "",
+    verify_token: "",
+    app_secret: "",
+    department_id: null,
+    default_visibility: "workspace",
+    is_active: true,
+  });
+  const [insights, setInsights] = useState<any>(null);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const backendBase = import.meta.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+  const webhookUrl = `${backendBase}/api/v1/integrations/meta/webhook?workspace_id=${me.workspace_id || 1}`;
+
+  async function load() {
+    setLoading(true);
+    setMsg("");
+    try {
+      const data = await api.getMetaConfig();
+      if (data.config) {
+        setConfig({
+          ad_account_id: data.config.ad_account_id || "",
+          access_token: data.config.access_token || "",
+          verify_token: data.config.verify_token || "",
+          app_secret: data.config.app_secret || "",
+          department_id: data.config.department_id || null,
+          default_visibility: data.config.default_visibility || "workspace",
+          is_active: data.config.is_active ?? true,
+        });
+      }
+      setDepartments(data.departments || []);
+      setLogs(data.logs || []);
+
+      const insightsData = await api.getMetaInsights();
+      setInsights(insightsData);
+    } catch (e: any) {
+      setMsg(`Failed to load Meta settings: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setMsg("");
+    try {
+      await api.updateMetaConfig(config);
+      setMsg("✅ Meta Business configuration saved successfully!");
+      load();
+    } catch (e: any) {
+      setMsg(`❌ Error saving Meta configuration: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div>
+          <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+            📊 Meta Business (Facebook & Instagram Ads & Lead Gen)
+          </h3>
+          <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.7 }}>
+            Ingest Meta Lead Form responses into RAG and query live ad metrics (Spend, CPL, CTR, ROAS) directly in Jua.
+          </p>
+        </div>
+        <button className="secondary" onClick={load} disabled={loading} style={{ height: "auto", padding: "6px 12px", fontSize: 12 }}>
+          🔄 Refresh
+        </button>
+      </div>
+
+      {msg && (
+        <div style={{ padding: "10px 14px", borderRadius: 6, fontSize: 13, background: msg.startsWith("✅") ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)", border: `1px solid ${msg.startsWith("✅") ? "#10B981" : "#EF4444"}` }}>
+          {msg}
+        </div>
+      )}
+
+      {/* Live Ad Metrics Overview */}
+      {insights && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1fr", gap: 12 }}>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Ad Spend (This Month)</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#10B981" }}>${insights.spend?.toLocaleString()}</div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Impressions</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.impressions?.toLocaleString()}</div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Clicks / CTR</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.clicks?.toLocaleString()} <span style={{ fontSize: 12, opacity: 0.7 }}>({insights.ctr}%)</span></div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Avg. Cost / Lead (CPL)</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#60A5FA" }}>${insights.cpl?.toFixed(2)}</div>
+          </div>
+          <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+            <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Active Campaigns</span>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.active_campaigns}</div>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div style={{ fontSize: 13, opacity: 0.7 }}>Loading Meta settings...</div>
+      ) : (
+        <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <label style={{ fontSize: 14, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={config.is_active}
+                onChange={(e) => setConfig({ ...config, is_active: e.target.checked })}
+              />
+              Enable Meta Webhook Receiver & Marketing API
+            </label>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              Generated Webhook Callback URL (Paste into Meta App ➔ Webhooks ➔ Page/Leadgen):
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type="text"
+                readOnly
+                value={webhookUrl}
+                style={{ flex: 1, fontFamily: "monospace", fontSize: 12, background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  navigator.clipboard.writeText(webhookUrl);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                style={{ height: "auto", padding: "6px 14px", fontSize: 12 }}
+              >
+                {copied ? "Copied! ✓" : "Copy Callback URL"}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Meta Ad Account ID (e.g., act_123456789):
+              </label>
+              <input
+                type="text"
+                value={config.ad_account_id}
+                onChange={(e) => setConfig({ ...config, ad_account_id: e.target.value })}
+                placeholder="act_XXXXXXXXXX"
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Webhook Verify Token (Used during Meta App handshake):
+              </label>
+              <input
+                type="text"
+                value={config.verify_token}
+                onChange={(e) => setConfig({ ...config, verify_token: e.target.value })}
+                placeholder="jua_meta_verify_token..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                System User Access Token (Graph API Access Token):
+              </label>
+              <input
+                type="password"
+                value={config.access_token}
+                onChange={(e) => setConfig({ ...config, access_token: e.target.value })}
+                placeholder="EAABw..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Meta App Secret (Used for X-Hub-Signature-256 validation):
+              </label>
+              <input
+                type="password"
+                value={config.app_secret}
+                onChange={(e) => setConfig({ ...config, app_secret: e.target.value })}
+                placeholder="App secret..."
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)" }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Target Department Scope:
+              </label>
+              <select
+                value={config.department_id === null ? "" : config.department_id}
+                onChange={(e) => setConfig({ ...config, department_id: e.target.value === "" ? null : Number(e.target.value) })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="">-- No Department (Workspace Level) --</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    📁 {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Default Document Visibility:
+              </label>
+              <select
+                value={config.default_visibility}
+                onChange={(e) => setConfig({ ...config, default_visibility: e.target.value })}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(0,0,0,0.2)", color: "inherit" }}
+              >
+                <option value="workspace">🌐 Workspace (Everyone)</option>
+                <option value="department">📁 Department Only</option>
+                <option value="management">👔 Management Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="submit" disabled={saving} style={{ padding: "8px 20px", fontSize: 13 }}>
+              {saving ? "Saving..." : "Save Meta Configuration"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,0.1)", margin: "10px 0" }} />
+
+      <div>
+        <h4 style={{ margin: "0 0 10px", fontSize: 14 }}>Recent Meta Lead Submissions Log</h4>
+        {logs.length === 0 ? (
+          <p style={{ fontSize: 13, opacity: 0.6 }}>No Meta lead submissions received yet.</p>
+        ) : (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.1)", textAlign: "left" }}>
+                <th style={{ padding: "6px 8px" }}>Lead ID</th>
+                <th style={{ padding: "6px 8px" }}>Form ID</th>
+                <th style={{ padding: "6px 8px" }}>Ad ID</th>
+                <th style={{ padding: "6px 8px" }}>Status</th>
+                <th style={{ padding: "6px 8px" }}>Received At</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((log) => (
+                <tr key={log.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                  <td style={{ padding: "6px 8px", fontFamily: "monospace", fontWeight: 600 }}>{log.leadgen_id}</td>
+                  <td style={{ padding: "6px 8px", opacity: 0.8 }}>{log.form_id || "-"}</td>
+                  <td style={{ padding: "6px 8px", opacity: 0.8 }}>{log.ad_id || "-"}</td>
+                  <td style={{ padding: "6px 8px" }}>
+                    <span style={{ padding: "2px 8px", borderRadius: 4, background: "rgba(16,185,129,0.2)", color: "#10B981", fontSize: 11 }}>
+                      {log.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: "6px 8px", opacity: 0.7 }}>
+                    {log.created_at ? new Date(log.created_at).toLocaleString() : "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+

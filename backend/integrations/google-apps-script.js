@@ -9,7 +9,7 @@
  * 5. Add a Trigger (clock icon in left sidebar) to run `syncVaultToKuzana` hourly.
  */
 
-const KUZANA_URL = "https://kuzana.onrender.com"; // Kuzana backend URL
+const KUZANA_URL = "https://kuzana-2.onrender.com"; // Kuzana backend URL
 const SYNC_TOKEN = "kz_sync_dev_token"; // Replace with your static sync token
 const DRIVE_FOLDER_ID = "YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE"; // Replace with your folder ID
 

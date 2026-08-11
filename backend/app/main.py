@@ -1,6 +1,8 @@
 import json
 import os
+import numpy as np
 from typing import Optional
+
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +23,9 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
-from .models import ChatMessage, Document, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig
+from .llm import LLMCallStats
+from . import semantic_cache as scache
+from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department, TallySubmissionLog, MetaLeadLog
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -43,6 +47,8 @@ from .schemas import (
     AgentApiKeyCreate,
     AgentApiKeyResponse,
     WebhookSubscriptionCreate,
+    DepartmentCreate,
+    DepartmentResponse,
     TierConfigResponse,
     TierConfigUpdate,
 )
@@ -51,12 +57,65 @@ app = FastAPI(title="Jua")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+import traceback
+import logging
+
+log = logging.getLogger(__name__)
+from fastapi import Request
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    origin = request.headers.get("origin", "N/A")
+    auth_hdr = "Present" if "authorization" in request.headers else "Missing"
+    print(f"[HTTP.REQ] {request.method} {request.url.path} | Origin: {origin} | Auth: {auth_hdr}")
+    try:
+        response = await call_next(request)
+        print(f"[HTTP.RES] {request.method} {request.url.path} -> Status {response.status_code}")
+        return response
+    except Exception as exc:
+        print(f"[HTTP.ERR] Exception on {request.method} {request.url.path}: {exc}")
+        traceback.print_exc()
+        raise exc
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    print(f"[GLOBAL_ERROR] Unhandled exception on {request.method} {request.url.path}: {exc}")
+    traceback.print_exc()
+    origin = request.headers.get("origin", "*")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal Server Error: {str(exc)}"},
+        headers={
+            "Access-Control-Allow-Origin": origin if origin != "N/A" else "*",
+            "Access-Control-Allow-Credentials": "true",
+        }
+    )
+
+@app.get("/")
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "service": "jua-backend"}
+
+
+from . import syncengine_sdk
+from .config import settings
+syncengine_sdk.init(app, token=settings.syncengine_monitor_token)
+
 from .mcp_router import router as mcp_router
 app.include_router(mcp_router, prefix="/mcp", tags=["mcp"])
+
+from .tally_router import router as tally_router
+app.include_router(tally_router)
+
+from .meta_router import router as meta_router
+app.include_router(meta_router)
+
+
 
 from datetime import datetime, timezone
 
@@ -175,6 +234,8 @@ def _seed_tiers() -> None:
 
 @app.on_event("startup")
 def _startup() -> None:
+    from .logging_config import configure_logging
+    configure_logging()
     init_db()
     _seed_tiers()
     
@@ -197,6 +258,7 @@ def _startup() -> None:
 def _seed_documents() -> None:
     """Index the bundled sample docs once, so the demo works out of the box."""
     import os
+    import hashlib
 
     with get_session() as s:
         ws = s.exec(select(Workspace)).first()
@@ -214,9 +276,20 @@ def _seed_documents() -> None:
             if not os.path.exists(path) or not uploader:
                 continue
             raw = open(path, "rb").read()
+            full_text = rag.get_full_text(fname, raw)
+            
+            # Check frontmatter if markdown/text
+            fm = {}
+            clean_text = full_text
+            if fname.lower().endswith((".md", ".markdown", ".txt")):
+                fm, clean_text = rag.parse_frontmatter(full_text)
+                
+            doc_hash = hashlib.sha256(clean_text.encode("utf-8", errors="ignore")).hexdigest()
+            
             doc = Document(
                 workspace_id=ws.id, uploader_id=uploader.id, source=fname,
                 visibility=vis, is_personal=personal, participants=parts,
+                content=full_text, content_hash=doc_hash,
             )
             s.add(doc)
             s.commit()
@@ -287,7 +360,7 @@ def _auth_payload(s, user: User) -> AuthResponse:
     remaining = max(0, ws.monthly_query_limit - used)
     return AuthResponse(
         token=create_token(user.id),
-        user={"id": user.id, "name": user.name, "role": user.role, "email": user.email},
+        user={"id": user.id, "name": user.name, "role": user.role, "email": user.email, "department_id": user.department_id},
         workspace={"id": ws.id, "name": ws.name, "tier": ws.tier},
         credits_remaining=remaining,
     )
@@ -342,6 +415,7 @@ def signup(req: SignupRequest):
             password_hash=hash_password(req.password),
             role=role,
             status=status,
+            department_id=req.department_id,
         )
         s.add(user)
         s.commit()
@@ -386,7 +460,14 @@ def me(user: User = Depends(current_user)):
         remaining = max(0, ws.monthly_query_limit - used)
         current_users_count = len(s.exec(select(User).where(User.workspace_id == ws.id)).all())
         payload = {
-            "user": {"id": user.id, "name": user.name, "role": user.role, "email": user.email, "workspace_id": user.workspace_id},
+            "user": {
+                "id": user.id,
+                "name": user.name,
+                "role": user.role,
+                "email": user.email,
+                "workspace_id": user.workspace_id,
+                "department_id": user.department_id,
+            },
             "workspace": {
                 "id": ws.id, 
                 "name": ws.name, 
@@ -437,38 +518,106 @@ def resolve_all_workspace_links(session, workspace_id: int):
         print(f"[LINKS] Deleted {len(existing_links)} existing links.")
         
         added_count = 0
+        added_pairs = set()
+
+        # 1. Explicit Wiki Links
         for doc in docs:
             if not doc.content:
                 continue
             targets = rag.extract_wiki_links(doc.content)
             for target in targets:
-                print(f"[LINKS] Processing wiki link [[{target}]] found in doc ID {doc.id} ({doc.source})...")
                 tgt_doc = session.exec(
                     select(Document)
                     .where(Document.workspace_id == workspace_id)
                     .where((Document.source == target) | (Document.source == f"{target}.md") | (Document.source == f"{target}.txt"))
                 ).first()
-                if tgt_doc:
-                    if tgt_doc.id != doc.id:
-                        print(f"[LINKS] Resolved wiki link target to doc ID {tgt_doc.id} ({tgt_doc.source})")
-                        link = DocumentLink(
+                if tgt_doc and tgt_doc.id != doc.id:
+                    pair_key = tuple(sorted([doc.id, tgt_doc.id]))
+                    if pair_key not in added_pairs:
+                        added_pairs.add(pair_key)
+                        session.add(DocumentLink(
                             workspace_id=workspace_id,
                             source_doc_id=doc.id,
-                            target_doc_id=tgt_doc.id
-                        )
-                        session.add(link)
+                            target_doc_id=tgt_doc.id,
+                            relation_type="WIKI_LINK",
+                            weight=1.0,
+                            provenance=f"Explicit link [[{target}]]"
+                        ))
                         added_count += 1
-                    else:
-                        print(f"[LINKS] Wiki link target matches source doc ID {doc.id}; skipping self-link.")
-                else:
-                    print(f"[LINKS] Wiki link [[{target}]] could not be resolved to any document source in workspace {workspace_id}")
+
+        # 2. Automated Entity Coreference Links (Zero Cost CPU NLP)
+        doc_entities = {}
+        for doc in docs:
+            if doc.content:
+                doc_entities[doc.id] = set(rag.extract_key_entities(doc.content))
+
+        valid_docs = [d for d in docs if d.id in doc_entities and doc_entities[d.id]]
+        for i in range(len(valid_docs)):
+            for j in range(i + 1, len(valid_docs)):
+                d1 = valid_docs[i]
+                d2 = valid_docs[j]
+                pair_key = tuple(sorted([d1.id, d2.id]))
+                if pair_key in added_pairs:
+                    continue
+                shared = doc_entities[d1.id].intersection(doc_entities[d2.id])
+                significant_shared = [e for e in shared if len(e) >= 4]
+                if len(significant_shared) >= 1:
+                    added_pairs.add(pair_key)
+                    entity_sample = ", ".join(significant_shared[:3])
+                    session.add(DocumentLink(
+                        workspace_id=workspace_id,
+                        source_doc_id=d1.id,
+                        target_doc_id=d2.id,
+                        relation_type="ENTITY_COREF",
+                        weight=0.85,
+                        provenance=f"Shared entities: {entity_sample}"
+                    ))
+                    added_count += 1
+
+        # 3. Automated Semantic Similarity Edges (Zero Cost Vector Math)
+        doc_vectors = {}
+        for doc in docs:
+            chunks = session.exec(select(DocumentChunk).where(DocumentChunk.doc_id == doc.id)).all()
+            if chunks:
+                vecs = [np.array(c.embedding, dtype=np.float32) for c in chunks if c.embedding is not None and len(c.embedding) > 0]
+                if vecs:
+
+                    avg_vec = np.mean(vecs, axis=0)
+                    norm = np.linalg.norm(avg_vec)
+                    if norm > 0:
+                        doc_vectors[doc.id] = avg_vec / norm
+
+        vector_doc_ids = list(doc_vectors.keys())
+        for i in range(len(vector_doc_ids)):
+            for j in range(i + 1, len(vector_doc_ids)):
+                id1 = vector_doc_ids[i]
+                id2 = vector_doc_ids[j]
+                pair_key = tuple(sorted([id1, id2]))
+                if pair_key in added_pairs:
+                    continue
+                v1 = doc_vectors[id1]
+                v2 = doc_vectors[id2]
+                sim = float(np.dot(v1, v2))
+                if sim >= 0.72:
+                    added_pairs.add(pair_key)
+                    session.add(DocumentLink(
+                        workspace_id=workspace_id,
+                        source_doc_id=id1,
+                        target_doc_id=id2,
+                        relation_type="SIMILAR_TO",
+                        weight=round(sim, 2),
+                        provenance=f"Semantic similarity: {round(sim * 100, 1)}%"
+                    ))
+                    added_count += 1
+
         session.commit()
-        print(f"[LINKS] resolve_all_workspace_links completed. Added {added_count} new link edges.")
+        print(f"[LINKS] resolve_all_workspace_links completed. Total link edges added: {added_count}")
     except Exception as e:
         print(f"[LINKS] ERROR in resolve_all_workspace_links for workspace_id={workspace_id}: {e}")
         import traceback
         traceback.print_exc()
         raise e
+
 
 
 # --------------------------------------------------------------- ingestion ---
@@ -478,9 +627,10 @@ async def ingest(
     visibility: str = Form("private"),
     is_personal: bool = Form(False),
     participants: str = Form(""),
+    department_id: Optional[int] = Form(None),
     user: User = Depends(current_user),
 ):
-    if visibility not in ("private", "management", "workspace"):
+    if visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
     raw = await file.read()
     
@@ -496,6 +646,20 @@ async def ingest(
     visibility = fm.get("visibility", visibility)
     is_personal = bool(fm.get("is_personal", is_personal))
     participants = str(fm.get("participants", participants))
+    if "department_id" in fm:
+        try:
+            department_id = int(fm["department_id"])
+        except ValueError:
+            pass
+
+    if visibility == "department":
+        if department_id is None:
+            if user.department_id is not None:
+                department_id = user.department_id
+            else:
+                raise HTTPException(400, "User must belong to a department to upload with department visibility.")
+        elif user.role not in ("admin", "management") and department_id != user.department_id:
+            raise HTTPException(403, "Members can only upload documents to their own department.")
     
     segments = rag.extract_segments(file.filename, raw)
     if not segments:
@@ -509,6 +673,9 @@ async def ingest(
         if not participants:
             participants = ", ".join(auto_parts)
 
+    import hashlib
+    doc_hash = hashlib.sha256(clean_text.encode("utf-8", errors="ignore")).hexdigest()
+
     with get_session() as s:
         doc = Document(
             workspace_id=user.workspace_id,
@@ -518,6 +685,8 @@ async def ingest(
             is_personal=is_personal,
             participants=participants,
             content=full_text,
+            content_hash=doc_hash,
+            department_id=department_id,
         )
         s.add(doc)
         s.commit()
@@ -533,14 +702,19 @@ async def ingest(
             raw.hex()
         )
         
+        # Refresh document to load fields updated by task (e.g. n_chunks) if run synchronously
+        s.refresh(doc)
+        
         return JSONResponse(
             status_code=202,
             content={
                 "document_id": doc.id,
                 "status": "processing",
-                "visibility": visibility,
-                "is_personal": is_personal,
+                "chunks": doc.n_chunks,
+                "visibility": doc.visibility,
+                "is_personal": doc.is_personal,
                 "participants": participants,
+                "department_id": doc.department_id,
             }
         )
 
@@ -564,10 +738,25 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             )
 
         non_private = [v for v in allowed_visibilities(user) if v != "private"]
+
+        # --- Semantic cache check: serve repeat questions without hitting the LLM ---
+        q_emb = rag.embed([req.question])[0]
+        cached = scache.get_cached_answer(get_cache(), ws.id, req.question, q_emb)
+        if cached:
+            remaining = max(0, ws.monthly_query_limit - used)
+            return QueryResponse(
+                answer=cached["answer"],
+                sources=cached.get("sources", []),
+                credits_remaining=remaining,
+                thread_id=thread_id,
+            )
+
         # Retrieve at the lower PII floor so personal-conversation hits survive for the
         # "go talk to X" nudge; public answers are held to the stricter floor below.
         hits = rag.retrieve(
             req.question, user.workspace_id, user.id, non_private,
+            user_department_id=user.department_id,
+            search_scope=req.scope,
             k=5, min_similarity=settings.pii_min_similarity,
         )
 
@@ -576,7 +765,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         # (top 2 by similarity), so it doesn't fire on every loosely-related question.
         public_hits = [
             h for h in hits
-            if not h["meta"].get("is_personal") and h["similarity"] >= settings.min_similarity
+            if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
         ]
         top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 
@@ -600,7 +789,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             remaining = max(0, ws.monthly_query_limit - used)
             return QueryResponse(answer=msg, sources=[], credits_remaining=remaining, thread_id=thread_id)
 
-        answer_text = generate_answer(req.question, public_hits)
+        answer_text, llm_stats = generate_answer(req.question, public_hits)
 
         if top_personal:
             people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
@@ -619,8 +808,16 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                 f"You might want to collaborate with them!"
             )
 
-        # Record usage and check limits
-        s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+        # Record usage (with token/cost stats from the LLM call) and check limits
+        s.add(Usage(
+            workspace_id=ws.id,
+            user_id=user.id,
+            question=req.question,
+            input_tokens=llm_stats.input_tokens,
+            output_tokens=llm_stats.output_tokens,
+            cost_usd=llm_stats.cost_usd,
+            latency_ms=round(llm_stats.latency_ms),
+        ))
         s.commit()
         invalidate_cache(user.id)
         
@@ -629,16 +826,24 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
         if remaining < 10:
             dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
-        sources = [
-            Source(
-                n=i + 1,
-                source=h["meta"].get("source", "unknown"),
-                loc=h["meta"].get("loc", ""),
-                snippet=h["text"][:200],
-                similarity=round(h.get("similarity", 0.0), 3),
-            )
-            for i, h in enumerate(public_hits)
-        ]
+        label_to_num = {}
+        sources = []
+        for h in public_hits:
+            src_name = h["meta"].get("source", "unknown")
+            loc = h["meta"].get("loc", "")
+            lbl = f"{src_name} › {loc}" if loc else src_name
+            if lbl not in label_to_num:
+                num = len(label_to_num) + 1
+                label_to_num[lbl] = num
+                sources.append(
+                    Source(
+                        n=num,
+                        source=src_name,
+                        loc=loc,
+                        snippet=h["text"][:200],
+                        similarity=round(h.get("similarity", 0.0), 3),
+                    )
+                )
         s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
         s.add(
             ChatMessage(
@@ -651,6 +856,12 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             )
         )
         s.commit()
+        # Store in semantic cache for future near-duplicate questions
+        scache.set_cached_answer(
+            get_cache(), ws.id, req.question, q_emb,
+            answer=answer_text,
+            sources=[sc.model_dump() for sc in sources],
+        )
         return QueryResponse(
             answer=answer_text, sources=sources, credits_remaining=remaining, thread_id=thread_id
         )
@@ -658,6 +869,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
 
 @app.post("/query/stream")
 def query_stream(req: QueryRequest, user: User = Depends(current_user)):
+    print(f"[QUERY.STREAM] Received question='{req.question}' from user_id={user.id}, workspace_id={user.workspace_id}")
     check_agent_scope(user, "read")
     """Server-sent events: streams answer tokens, then a final event with sources."""
     thread_id = req.thread_id
@@ -669,22 +881,29 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
         return f"data: {json.dumps(payload)}\n\n"
 
     def gen():
-        with get_session() as s:
-            ws = s.get(Workspace, user.workspace_id)
-            check_and_rollover_billing_cycle(ws, s)
-            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-            if used >= ws.monthly_query_limit:
-                yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
-                return
+        print(f"[QUERY.STREAM.GEN] Starting SSE generation for thread_id={thread_id}")
+        try:
+            with get_session() as s:
+                ws = s.get(Workspace, user.workspace_id)
+                check_and_rollover_billing_cycle(ws, s)
+                used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+                if used >= ws.monthly_query_limit:
+                    print(f"[QUERY.STREAM.GEN] User {user.id} out of queries ({used}/{ws.monthly_query_limit})")
+                    yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
+                    return
 
-            non_private = [v for v in allowed_visibilities(user) if v != "private"]
-            hits = rag.retrieve(
-                req.question, user.workspace_id, user.id, non_private,
-                k=5, min_similarity=settings.pii_min_similarity,
-            )
+                non_private = [v for v in allowed_visibilities(user) if v != "private"]
+                print(f"[QUERY.STREAM.GEN] Executing RAG retrieval for question='{req.question}'...")
+                hits = rag.retrieve(
+                    req.question, user.workspace_id, user.id, non_private,
+                    user_department_id=user.department_id,
+                    search_scope=req.scope,
+                    k=5, min_similarity=settings.pii_min_similarity,
+                )
+                print(f"[QUERY.STREAM.GEN] RAG retrieval completed. Hits count: {len(hits)}")
             public_hits = [
                 h for h in hits
-                if not h["meta"].get("is_personal") and h["similarity"] >= settings.min_similarity
+                if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
             ]
             top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 
@@ -711,13 +930,17 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 return
 
             collected = []
+            llm_stats = LLMCallStats()  # will be populated by the generator's final yield
             # Only call the LLM when there's public content to ground on. If the only
             # relevant hit is a personal conversation, we go straight to the masked nudge.
             if public_hits:
                 try:
                     for chunk in generate_answer_stream(req.question, public_hits):
-                        collected.append(chunk)
-                        yield sse({"type": "token", "text": chunk})
+                        if isinstance(chunk, LLMCallStats):
+                            llm_stats = chunk  # final stats object, not a text token
+                        else:
+                            collected.append(chunk)
+                            yield sse({"type": "token", "text": chunk})
                 except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
                      detail = "the AI provider rejected the request"
                      if "insufficient_quota" in str(e) or "429" in str(e):
@@ -748,7 +971,15 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 collected.append(note)
                 yield sse({"type": "token", "text": note})
 
-            s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+            s.add(Usage(
+                workspace_id=ws.id,
+                user_id=user.id,
+                question=req.question,
+                input_tokens=llm_stats.input_tokens,
+                output_tokens=llm_stats.output_tokens,
+                cost_usd=llm_stats.cost_usd,
+                latency_ms=round(llm_stats.latency_ms),
+            ))
             s.commit()
             invalidate_cache(user.id)
             
@@ -757,16 +988,24 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
             if remaining < 10:
                 dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
-            sources = [
-                Source(
-                    n=i + 1,
-                    source=h["meta"].get("source", "unknown"),
-                    loc=h["meta"].get("loc", ""),
-                    snippet=h["text"][:200],
-                    similarity=round(h.get("similarity", 0.0), 3),
-                )
-                for i, h in enumerate(public_hits)
-            ]
+            label_to_num = {}
+            sources = []
+            for h in public_hits:
+                src_name = h["meta"].get("source", "unknown")
+                loc = h["meta"].get("loc", "")
+                lbl = f"{src_name} › {loc}" if loc else src_name
+                if lbl not in label_to_num:
+                    num = len(label_to_num) + 1
+                    label_to_num[lbl] = num
+                    sources.append(
+                        Source(
+                            n=num,
+                            source=src_name,
+                            loc=loc,
+                            snippet=h["text"][:200],
+                            similarity=round(h.get("similarity", 0.0), 3),
+                        )
+                    )
             s.add(
                 ChatMessage(
                     workspace_id=ws.id, user_id=user.id, role="assistant",
@@ -782,6 +1021,11 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 "credits_remaining": remaining,
                 "thread_id": thread_id,
             })
+        except Exception as err:
+            print(f"[QUERY.STREAM.GEN.ERROR] Exception during stream generation: {err}")
+            import traceback
+            traceback.print_exc()
+            yield sse({"type": "error", "message": f"Server error: {str(err)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -876,37 +1120,39 @@ def history(thread_id: Optional[str] = None, user: User = Depends(current_user))
 
 @app.get("/threads")
 def get_threads(user: User = Depends(current_user)):
-    with get_session() as s:
-        msgs = s.exec(
-            select(ChatMessage)
-            .where(ChatMessage.user_id == user.id)
-            .order_by(ChatMessage.created_at.asc())
-        ).all()
-        
-        threads_dict = {}
-        for m in msgs:
-            if not m.thread_id:
-                continue
-            if m.thread_id not in threads_dict:
-                threads_dict[m.thread_id] = {
-                    "id": m.thread_id,
-                    "title": m.content[:50] or "New Chat",
-                    "created_at": m.created_at,
-                }
-        
-        from datetime import datetime, timezone
-        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-        sorted_threads = sorted(
-            threads_dict.values(),
-            key=lambda t: t["created_at"] or epoch,
-            reverse=True
-        )
-        
-        for t in sorted_threads:
-            if t["created_at"]:
-                t["created_at"] = t["created_at"].isoformat()
-        
-        return sorted_threads
+    print(f"[THREADS] Fetching threads for user_id={user.id}, email={user.email}")
+    try:
+        with get_session() as s:
+            msgs = s.exec(
+                select(ChatMessage)
+                .where(ChatMessage.user_id == user.id)
+                .order_by(ChatMessage.created_at.asc())
+            ).all()
+            
+            threads_dict = {}
+            for m in msgs:
+                if not m.thread_id:
+                    continue
+                if m.thread_id not in threads_dict:
+                    created_str = m.created_at.isoformat() if hasattr(m.created_at, "isoformat") else str(m.created_at or "")
+                    threads_dict[m.thread_id] = {
+                        "id": m.thread_id,
+                        "title": m.content[:50] or "New Chat",
+                        "created_at": created_str,
+                    }
+            
+            sorted_threads = sorted(
+                threads_dict.values(),
+                key=lambda t: t["created_at"] or "",
+                reverse=True
+            )
+            print(f"[THREADS] Returning {len(sorted_threads)} threads for user_id={user.id}")
+            return sorted_threads
+    except Exception as e:
+        print(f"[THREADS.ERROR] Failed to fetch threads for user_id={user.id}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise e
 
 
 # ----------------------------------------------------------------- payment ---
@@ -976,8 +1222,10 @@ def _can_see_doc(user: User, d: Document) -> bool:
         return True
     if d.visibility == "workspace":
         return True
-    if d.visibility == "management" and user.role == "management":
-        return True
+    if d.visibility == "management":
+        return user.role == "management"
+    if d.visibility == "department":
+        return user.role == "management" or (d.department_id == user.department_id and user.department_id is not None)
     return d.visibility == "private" and d.uploader_id == user.id
 
 
@@ -1007,9 +1255,40 @@ def list_documents(user: User = Depends(current_user)):
                     "uploader": names.get(d.uploader_id, "?"),
                     "mine": d.uploader_id == user.id,
                     "chunks": d.n_chunks,
+                    "department_id": d.department_id,
                 })
         print(f"[DOCS.LIST] Returning {len(result)} visible documents to client.")
         return result
+
+
+@app.get("/departments", response_model=list[DepartmentResponse])
+def list_departments(user: User = Depends(current_user)):
+    with get_session() as s:
+        depts = s.exec(
+            select(Department).where(Department.workspace_id == user.workspace_id)
+        ).all()
+        return depts
+
+
+@app.post("/departments", response_model=DepartmentResponse)
+def create_department(body: DepartmentCreate, user: User = Depends(current_user)):
+    if user.role not in ("admin", "management"):
+        raise HTTPException(403, "Admin or Management role required.")
+    with get_session() as s:
+        existing = s.exec(
+            select(Department).where(
+                Department.workspace_id == user.workspace_id,
+                Department.name == body.name
+            )
+        ).first()
+        if existing:
+            raise HTTPException(400, "Department already exists.")
+            
+        dept = Department(workspace_id=user.workspace_id, name=body.name)
+        s.add(dept)
+        s.commit()
+        s.refresh(dept)
+        return dept
 
 
 def _require_admin(user: User) -> None:
@@ -1020,13 +1299,18 @@ def _require_admin(user: User) -> None:
 @app.patch("/documents/{doc_id}")
 def update_document(doc_id: int, body: VisibilityUpdate, user: User = Depends(current_user)):
     _require_admin(user)
-    if body.visibility not in ("private", "management", "workspace"):
+    if body.visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
     with get_session() as s:
         doc = s.get(Document, doc_id)
         if not doc or doc.workspace_id != user.workspace_id:
             raise HTTPException(404, "Document not found.")
         doc.visibility = body.visibility
+        if body.visibility == "department" and doc.department_id is None:
+            if user.department_id is not None:
+                doc.department_id = user.department_id
+            else:
+                raise HTTPException(400, "User must have a department to update visibility to department.")
         s.add(doc)
         s.commit()
         rag.update_visibility(doc_id, body.visibility)
@@ -1040,9 +1324,36 @@ def delete_document(doc_id: int, user: User = Depends(current_user)):
         doc = s.get(Document, doc_id)
         if not doc or doc.workspace_id != user.workspace_id:
             raise HTTPException(404, "Document not found.")
+        
+        # 1. Delete associated chunks
+        chunks = s.exec(select(DocumentChunk).where(DocumentChunk.doc_id == doc_id)).all()
+        for chunk in chunks:
+            s.delete(chunk)
+
+        # 2. Delete associated document links
+        links = s.exec(
+            select(DocumentLink).where(
+                (DocumentLink.source_doc_id == doc_id) | (DocumentLink.target_doc_id == doc_id)
+            )
+        ).all()
+        for link in links:
+            s.delete(link)
+
+        # 3. Unlink Tally submission logs
+        tally_logs = s.exec(select(TallySubmissionLog).where(TallySubmissionLog.doc_id == doc_id)).all()
+        for t in tally_logs:
+            t.doc_id = None
+            s.add(t)
+
+        # 4. Unlink Meta lead logs
+        meta_logs = s.exec(select(MetaLeadLog).where(MetaLeadLog.doc_id == doc_id)).all()
+        for m in meta_logs:
+            m.doc_id = None
+            s.add(m)
+
+        # 5. Delete document
         s.delete(doc)
         s.commit()
-        rag.delete_document(doc_id)
         return {"deleted": doc_id}
 
 
@@ -1060,9 +1371,20 @@ def usage(user: User = Depends(current_user)):
         return {
             "total_queries": len(rows),
             "credits_used": sum(r.credits_spent for r in rows),
+            "total_input_tokens": sum(r.input_tokens for r in rows),
+            "total_output_tokens": sum(r.output_tokens for r in rows),
+            "total_cost_usd": round(sum(r.cost_usd for r in rows), 4),
+            "avg_latency_ms": round(sum(r.latency_ms for r in rows) / len(rows)) if rows else 0,
             "by_user": by_user,
             "recent": [
-                {"who": names.get(r.user_id, "?"), "question": r.question}
+                {
+                    "who": names.get(r.user_id, "?"),
+                    "question": r.question,
+                    "input_tokens": r.input_tokens,
+                    "output_tokens": r.output_tokens,
+                    "cost_usd": r.cost_usd,
+                    "latency_ms": r.latency_ms,
+                }
                 for r in rows[:10]
             ],
         }
@@ -1133,6 +1455,7 @@ def get_workspace_users(user: User = Depends(current_user)):
                 "role": u.role,
                 "status": u.status,
                 "wallet_address": u.wallet_address,
+                "department_id": u.department_id,
                 "created_at": u.created_at.isoformat() if u.created_at else None,
             }
             for u in users
@@ -1162,9 +1485,15 @@ def update_workspace_user(target_user_id: int, body: UserUpdate, user: User = De
         if body.status not in ("active", "suspended", "pending_approval"):
             raise HTTPException(400, f"Invalid status: {body.status}")
             
+        if body.department_id is not None:
+            dept = s.get(Department, body.department_id)
+            if not dept or dept.workspace_id != user.workspace_id:
+                raise HTTPException(400, "Invalid department ID.")
+
         target.name = body.name
         target.role = body.role
         target.status = body.status
+        target.department_id = body.department_id
         s.add(target)
         s.commit()
         s.refresh(target)
@@ -1172,7 +1501,8 @@ def update_workspace_user(target_user_id: int, body: UserUpdate, user: User = De
             "id": target.id,
             "name": target.name,
             "role": target.role,
-            "status": target.status
+            "status": target.status,
+            "department_id": target.department_id,
         }
 
 
@@ -1186,8 +1516,20 @@ def get_document_graph(user: User = Depends(current_user)):
         visible_docs = [d for d in docs if _can_see_doc(user, d)]
         visible_doc_ids = {d.id for d in visible_docs}
         
+        # Map department names
+        depts = s.exec(
+            select(Department).where(Department.workspace_id == user.workspace_id)
+        ).all()
+        dept_map = {dept.id: dept.name for dept in depts}
+        
         nodes = [
-            {"id": d.id, "label": d.source, "visibility": d.visibility}
+            {
+                "id": d.id,
+                "label": d.source,
+                "visibility": d.visibility,
+                "department_id": d.department_id,
+                "department_name": dept_map.get(d.department_id) if d.department_id else None
+            }
             for d in visible_docs
         ]
         
@@ -1196,12 +1538,19 @@ def get_document_graph(user: User = Depends(current_user)):
         ).all()
         
         edges = [
-            {"source": l.source_doc_id, "target": l.target_doc_id}
+            {
+                "source": l.source_doc_id,
+                "target": l.target_doc_id,
+                "relation_type": getattr(l, "relation_type", "WIKI_LINK") or "WIKI_LINK",
+                "weight": getattr(l, "weight", 1.0) or 1.0,
+                "provenance": getattr(l, "provenance", None)
+            }
             for l in links
             if l.source_doc_id in visible_doc_ids and l.target_doc_id in visible_doc_ids
         ]
         
         return {"nodes": nodes, "links": edges}
+
 
 
 @app.get("/documents/{doc_id}")
@@ -1220,13 +1569,14 @@ def get_document(doc_id: int, user: User = Depends(current_user)):
             "is_personal": doc.is_personal,
             "participants": doc.participants,
             "mine": doc.uploader_id == user.id,
+            "department_id": doc.department_id,
         }
 
 
 @app.post("/documents")
 def create_document(body: DocumentCreate, user: User = Depends(current_user)):
     check_agent_scope(user, "write")
-    if body.visibility not in ("private", "management", "workspace"):
+    if body.visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
         
     with get_session() as s:
@@ -1236,6 +1586,22 @@ def create_document(body: DocumentCreate, user: User = Depends(current_user)):
         is_personal = bool(fm.get("is_personal", body.is_personal))
         participants = str(fm.get("participants", body.participants))
         
+        department_id = body.department_id
+        if "department_id" in fm:
+            try:
+                department_id = int(fm["department_id"])
+            except ValueError:
+                pass
+
+        if visibility == "department":
+            if department_id is None:
+                if user.department_id is not None:
+                    department_id = user.department_id
+                else:
+                    raise HTTPException(400, "User must belong to a department to upload with department visibility.")
+            elif user.role not in ("admin", "management") and department_id != user.department_id:
+                raise HTTPException(403, "Members can only upload documents to their own department.")
+
         doc = Document(
             workspace_id=user.workspace_id,
             uploader_id=user.id,
@@ -1243,7 +1609,8 @@ def create_document(body: DocumentCreate, user: User = Depends(current_user)):
             visibility=visibility,
             is_personal=is_personal,
             participants=participants,
-            content=body.content
+            content=body.content,
+            department_id=department_id,
         )
         s.add(doc)
         s.commit()
@@ -1288,10 +1655,27 @@ def edit_document(doc_id: int, body: DocumentUpdate, user: User = Depends(curren
         is_personal = bool(fm.get("is_personal", body.is_personal))
         participants = str(fm.get("participants", body.participants))
         
+        department_id = body.department_id
+        if "department_id" in fm:
+            try:
+                department_id = int(fm["department_id"])
+            except ValueError:
+                pass
+
+        if visibility == "department":
+            if department_id is None:
+                if user.department_id is not None:
+                    department_id = user.department_id
+                else:
+                    raise HTTPException(400, "User must belong to a department to upload with department visibility.")
+            elif user.role not in ("admin", "management") and department_id != user.department_id:
+                raise HTTPException(403, "Members can only upload documents to their own department.")
+
         doc.content = body.content
         doc.visibility = visibility
         doc.is_personal = is_personal
         doc.participants = participants
+        doc.department_id = department_id
         s.add(doc)
         s.commit()
         
@@ -1335,22 +1719,29 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
             is_personal = bool(fm.get("is_personal", False))
             participants = str(fm.get("participants", ""))
             
+            import hashlib
+            current_hash = hashlib.sha256(clean_content.encode("utf-8", errors="ignore")).hexdigest()
+            
             if doc:
                 print(f"[SYNC] Found existing document in DB (ID: {doc.id}, source: {doc.source})")
-                chunks_in_store = any(m.get("doc_id") == doc.id for m in rag.get_vector_store().metadatas)
-                if doc.content != f.content or not chunks_in_store:
-                    if doc.content != f.content:
+                chunks_in_store = s.exec(
+                    select(DocumentChunk).where(DocumentChunk.doc_id == doc.id)
+                ).first() is not None
+                
+                if doc.content_hash != current_hash or not chunks_in_store:
+                    if doc.content_hash != current_hash:
                         print(f"[SYNC] Document content changed. Updating Document ID {doc.id}...")
                     else:
-                        print(f"[SYNC] Document chunks missing from vector store. Re-indexing Document ID {doc.id}...")
+                        print(f"[SYNC] Document chunks missing from database. Re-indexing Document ID {doc.id}...")
                     doc.content = f.content
+                    doc.content_hash = current_hash
                     doc.visibility = visibility
                     doc.is_personal = is_personal
                     doc.participants = participants
                     s.add(doc)
                     s.commit()
                     
-                    print(f"[SYNC] Re-indexing Document ID {doc.id} in vector store...")
+                    print(f"[SYNC] Re-indexing Document ID {doc.id}...")
                     rag.delete_document(doc.id)
                     n = rag.index_document(
                         doc_id=doc.id,
@@ -1372,7 +1763,7 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                         {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
                     )
                 else:
-                    print(f"[SYNC] Document content matches exactly and exists in vector store. Skipping update/re-indexing.")
+                    print(f"[SYNC] Document content hash matches exactly and exists in database. Skipping update/re-indexing.")
             else:
                 print(f"[SYNC] Document '{filename}' not found in DB. Creating new Document...")
                 doc = Document(
@@ -1382,12 +1773,13 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     visibility=visibility,
                     is_personal=is_personal,
                     participants=participants,
-                    content=f.content
+                    content=f.content,
+                    content_hash=current_hash
                 )
                 s.add(doc)
                 s.commit()
                 s.refresh(doc)
-                print(f"[SYNC] Created new Document ID {doc.id} in DB. Indexing in vector store...")
+                print(f"[SYNC] Created new Document ID {doc.id} in DB. Indexing in database...")
                 
                 n = rag.index_document(
                     doc_id=doc.id,

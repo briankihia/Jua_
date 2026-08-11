@@ -12,7 +12,7 @@ def _now() -> datetime:
 
 
 # Roles: admin | management | member
-# Visibility: private | management | workspace
+# Visibility: private | management | workspace | department
 # Tier: free | pro | org
 
 
@@ -30,6 +30,12 @@ class Workspace(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
+class Department(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    name: str
+
+
 class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
@@ -39,6 +45,7 @@ class User(SQLModel, table=True):
     role: str = "member"
     wallet_address: str = ""
     status: str = "active"  # "active" or "pending_approval"
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -53,6 +60,8 @@ class Document(SQLModel, table=True):
     participants: str = ""  # comma-separated names for "go talk to X"
     n_chunks: int = 0
     content: str = ""  # Raw document text for editing / syncing
+    content_hash: str = Field(default="", index=True)
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -72,6 +81,11 @@ class Usage(SQLModel, table=True):
     user_id: int = Field(foreign_key="user.id")
     question: str
     credits_spent: int = 1
+    # LLM call observability
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    latency_ms: int = 0
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -102,6 +116,10 @@ class DocumentLink(SQLModel, table=True):
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
     source_doc_id: int = Field(foreign_key="document.id", index=True)
     target_doc_id: int = Field(foreign_key="document.id", index=True)
+    relation_type: str = Field(default="WIKI_LINK", index=True) # WIKI_LINK, SIMILAR_TO, ENTITY_COREF
+    weight: float = Field(default=1.0) # Strength 0.0 - 1.0
+    provenance: Optional[str] = Field(default=None) # Text snippet or metadata evidence
+
 
 
 class AgentApiKey(SQLModel, table=True):
@@ -143,7 +161,59 @@ class DocumentChunk(SQLModel, table=True):
     doc_id: int = Field(foreign_key="document.id", ondelete="CASCADE")
     workspace_id: int
     text: str
+    parent_text: str = ""
     loc: str = ""
     embedding: list[float] = Field(sa_column=Column(Vector(256)))
+
+
+class TallyIntegrationConfig(SQLModel, table=True):
+    __tablename__ = "tally_integration_config"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True, unique=True)
+    webhook_secret: str = ""
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
+    default_visibility: str = "workspace"
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class TallySubmissionLog(SQLModel, table=True):
+    __tablename__ = "tally_submission_log"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    form_id: str = ""
+    form_name: str = ""
+    response_id: str = Field(index=True)
+    doc_id: Optional[int] = Field(default=None, foreign_key="document.id")
+    status: str = "synced"  # "synced" | "failed"
+    created_at: datetime = Field(default_factory=_now)
+
+
+class MetaIntegrationConfig(SQLModel, table=True):
+    __tablename__ = "meta_integration_config"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True, unique=True)
+    ad_account_id: str = ""
+    access_token: str = ""
+    verify_token: str = ""
+    app_secret: str = ""
+    department_id: Optional[int] = Field(default=None, foreign_key="department.id", index=True)
+    default_visibility: str = "workspace"
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class MetaLeadLog(SQLModel, table=True):
+    __tablename__ = "meta_lead_log"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    leadgen_id: str = Field(index=True)
+    form_id: str = ""
+    ad_id: str = ""
+    doc_id: Optional[int] = Field(default=None, foreign_key="document.id")
+    status: str = "synced"  # "synced" | "failed"
+    created_at: datetime = Field(default_factory=_now)
+
+
 
 

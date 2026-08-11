@@ -15,7 +15,14 @@ from .models import (
     WebhookSubscription,
     TierConfig,
     DocumentChunk,
+    Department,
+    TallyIntegrationConfig,
+    TallySubmissionLog,
+    MetaIntegrationConfig,
+    MetaLeadLog,
 )
+
+
 
 connect_args = {}
 engine_kwargs = {}
@@ -77,12 +84,35 @@ def init_db() -> None:
         try:
             s.execute(text("SELECT content FROM document LIMIT 1"))
         except Exception:
-            s.rollback()
             try:
                 s.execute(text("ALTER TABLE document ADD COLUMN content TEXT DEFAULT ''"))
                 s.commit()
             except Exception as e:
                 print(f"Migration error content: {e}")
+                s.rollback()
+
+        # Check document.content_hash
+        try:
+            s.execute(text("SELECT content_hash FROM document LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document ADD COLUMN content_hash VARCHAR(64) DEFAULT ''"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error content_hash: {e}")
+                s.rollback()
+
+        # Check document_chunk.parent_text
+        try:
+            s.execute(text("SELECT parent_text FROM document_chunk LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_chunk ADD COLUMN parent_text TEXT DEFAULT ''"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error parent_text: {e}")
                 s.rollback()
 
         # Check chatmessage.thread_id
@@ -145,6 +175,67 @@ def init_db() -> None:
                 print(f"Migration error billing_cycle_end: {e}")
                 s.rollback()
 
+        # Check user.department_id
+        try:
+            s.execute(text('SELECT department_id FROM "user" LIMIT 1'))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text('ALTER TABLE "user" ADD COLUMN department_id INTEGER DEFAULT NULL'))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error user.department_id: {e}")
+                s.rollback()
+
+        # Check document.department_id
+        try:
+            s.execute(text("SELECT department_id FROM document LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document ADD COLUMN department_id INTEGER DEFAULT NULL"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error document.department_id: {e}")
+                s.rollback()
+
+        # Check document_link.relation_type
+        try:
+            s.execute(text("SELECT relation_type FROM document_link LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_link ADD COLUMN relation_type VARCHAR(50) DEFAULT 'WIKI_LINK'"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error relation_type: {e}")
+                s.rollback()
+
+        # Check document_link.weight
+        try:
+            s.execute(text("SELECT weight FROM document_link LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_link ADD COLUMN weight FLOAT DEFAULT 1.0"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error weight: {e}")
+                s.rollback()
+
+        # Check document_link.provenance
+        try:
+            s.execute(text("SELECT provenance FROM document_link LIMIT 1"))
+        except Exception:
+            s.rollback()
+            try:
+                s.execute(text("ALTER TABLE document_link ADD COLUMN provenance TEXT DEFAULT NULL"))
+                s.commit()
+            except Exception as e:
+                print(f"Migration error provenance: {e}")
+                s.rollback()
+
+
     _seed_demo()
 
 
@@ -178,6 +269,52 @@ def _seed_demo() -> None:
             for m in members:
                 s.add(m)
             s.commit()
+            jua = ws_jua
+
+        # Seed departments for Jua
+        finance = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "Finance")).first()
+        if not finance:
+            finance = Department(workspace_id=jua.id, name="Finance")
+            s.add(finance)
+        
+        hr = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "HR")).first()
+        if not hr:
+            hr = Department(workspace_id=jua.id, name="HR")
+            s.add(hr)
+
+        it = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "IT")).first()
+        if not it:
+            it = Department(workspace_id=jua.id, name="IT")
+            s.add(it)
+
+        engineering = s.exec(select(Department).where(Department.workspace_id == jua.id, Department.name == "Engineering")).first()
+        if not engineering:
+            engineering = Department(workspace_id=jua.id, name="Engineering")
+            s.add(engineering)
+
+        s.commit()
+        s.refresh(finance)
+        s.refresh(hr)
+        s.refresh(it)
+        s.refresh(engineering)
+
+        # Assign existing demo users to their respective departments
+        ceez = s.exec(select(User).where(User.email == "ceez@jua.co")).first()
+        if ceez and ceez.department_id is None:
+            ceez.department_id = finance.id
+            s.add(ceez)
+
+        felicity = s.exec(select(User).where(User.email == "felicity@jua.co")).first()
+        if felicity and felicity.department_id is None:
+            felicity.department_id = hr.id
+            s.add(felicity)
+
+        kyle = s.exec(select(User).where(User.email == "kyle@jua.co")).first()
+        if kyle and kyle.department_id is None:
+            kyle.department_id = it.id
+            s.add(kyle)
+
+        s.commit()
 
         # Check and seed Acme Corp
         acme = s.exec(select(Workspace).where(Workspace.name == "Acme Corp")).first()
