@@ -10,12 +10,16 @@ human-readable location (`loc`) so citations can say e.g. "faq.md › Refund pol
 """
 import io
 import re
+import time
+import logging
 
 import numpy as np
 from model2vec import StaticModel
 
 from .config import settings
 from .models import Document, DocumentChunk
+
+log = logging.getLogger(__name__)
 
 _model: StaticModel | None = None
 
@@ -693,6 +697,7 @@ def retrieve(
     min_similarity: float | None = None,
 ) -> list[dict]:
     """Top-k chunks respecting workspace + visibility/role access, exact-match sparse lookup, RRF merging, and FlashRank reranking."""
+    _t_start = time.perf_counter()
     floor = settings.min_similarity if min_similarity is None else min_similarity
     
     # 1. Acronym Expansion
@@ -1103,9 +1108,21 @@ def retrieve(
                     deduped_hits.append(h)
                     
             print(f"[RAG.RETRIEVE] De-duplicated hits from {len(filtered_hits)} down to {len(deduped_hits)}.")
+            latency_ms = round((time.perf_counter() - _t_start) * 1000, 1)
+            log.info(
+                "rag.retrieve",
+                extra={
+                    "workspace_id": workspace_id,
+                    "hits": len(deduped_hits),
+                    "latency_ms": latency_ms,
+                    "scope": search_scope,
+                    "top_similarity": round(deduped_hits[0]["similarity"], 4) if deduped_hits else None,
+                }
+            )
             return deduped_hits
     except Exception as e:
-        print(f"[RAG.RETRIEVE] ERROR during retrieval query: {e}")
+        latency_ms = round((time.perf_counter() - _t_start) * 1000, 1)
+        print(f"[RAG.RETRIEVE] ERROR during retrieval query (latency={latency_ms}ms): {e}")
         import traceback
         traceback.print_exc()
         raise e
