@@ -5,7 +5,12 @@ Provider is auto-detected: OpenAI if OPENAI_API_KEY is set, otherwise Anthropic
 the pipeline stays testable.
 """
 import re
+import time
+import logging
+from dataclasses import dataclass, field
 from .config import settings
+
+log = logging.getLogger(__name__)
 
 SYSTEM = (
     "You are Jua, an internal knowledge assistant. Answer the user's question using ONLY the provided numbered context passages.\n\n"
@@ -40,6 +45,37 @@ else:
     PROVIDER = "offline"
     _client = None
     _model = ""
+
+
+# ---------------------------------------------------------------------------
+# Cost estimation (approximate, per 1M tokens, USD)
+# ---------------------------------------------------------------------------
+_COST_PER_1M: dict[str, tuple[float, float]] = {
+    # model_name: (input_cost, output_cost)
+    "mistral-small-latest":       (0.20,  0.60),
+    "mistral-medium-latest":      (2.70,  8.10),
+    "gpt-4o-mini":                (0.15,  0.60),
+    "gpt-4o":                     (5.00, 15.00),
+    "claude-haiku-4-5-20251001":  (0.80,  4.00),
+    "claude-sonnet-4-5-20251001": (3.00, 15.00),
+}
+
+
+def _estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
+    """Return an approximate USD cost for a single LLM call."""
+    in_c, out_c = _COST_PER_1M.get(model, (1.0, 3.0))  # conservative fallback
+    return round((input_tokens * in_c + output_tokens * out_c) / 1_000_000, 6)
+
+
+@dataclass
+class LLMCallStats:
+    """Timing and cost stats for a single LLM call. Passed back to the caller for persistence."""
+    provider: str = ""
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: float = 0.0
+    cost_usd: float = 0.0
 
 
 def _label(meta: dict) -> str:
@@ -78,41 +114,76 @@ def _is_bare_citation(text: str) -> bool:
     return bool(_BARE_CITATION_RE.match(text.strip()))
 
 
-def answer(question: str, hits: list[dict]) -> str:
+def answer(question: str, hits: list[dict]) -> tuple[str, LLMCallStats]:
+    """Return (answer_text, LLMCallStats). Stats are zero-valued for offline/extractive paths."""
+    stats = LLMCallStats(provider=PROVIDER, model=_model)
+
     if not hits:
-        return "I don't have anything in the knowledge base about that yet."
+        return "I don't have anything in the knowledge base about that yet.", stats
+
     prompt = _prompt(question, hits)
 
     if PROVIDER == "openai_compatible":
+        t0 = time.perf_counter()
         resp = _client.chat.completions.create(
             model=_model,
             max_tokens=600,
             messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
         )
+        stats.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        if resp.usage:
+            stats.input_tokens = resp.usage.prompt_tokens or 0
+            stats.output_tokens = resp.usage.completion_tokens or 0
+            stats.cost_usd = _estimate_cost_usd(_model, stats.input_tokens, stats.output_tokens)
         result = resp.choices[0].message.content or ""
         # If the LLM returned only a bare citation (e.g. "[1]"), retry once with an
         # explicit instruction to provide a text answer.
         if _is_bare_citation(result):
             retry_prompt = prompt + "\n\nIMPORTANT: Write a complete sentence or list answering the question above. Do NOT respond with just a citation number."
+            t1 = time.perf_counter()
             resp2 = _client.chat.completions.create(
                 model=_model,
                 max_tokens=600,
                 messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": retry_prompt}],
             )
+            stats.latency_ms += round((time.perf_counter() - t1) * 1000, 1)
+            if resp2.usage:
+                stats.input_tokens += resp2.usage.prompt_tokens or 0
+                stats.output_tokens += resp2.usage.completion_tokens or 0
+                stats.cost_usd = _estimate_cost_usd(_model, stats.input_tokens, stats.output_tokens)
             result = resp2.choices[0].message.content or ""
         # Final fallback: if still bare citation after retry, use extractive
         if _is_bare_citation(result):
-            return _extractive(hits)
-        return result
+            result = _extractive(hits)
+        log.info(
+            "llm.answer",
+            extra={"provider": PROVIDER, "model": _model, "input_tokens": stats.input_tokens,
+                   "output_tokens": stats.output_tokens, "latency_ms": stats.latency_ms,
+                   "cost_usd": stats.cost_usd}
+        )
+        return result, stats
 
     if PROVIDER == "anthropic":
+        t0 = time.perf_counter()
         msg = _client.messages.create(
             model=_model, max_tokens=600, system=SYSTEM,
             messages=[{"role": "user", "content": prompt}],
         )
-        return "".join(b.text for b in msg.content if b.type == "text")
+        stats.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        if msg.usage:
+            stats.input_tokens = msg.usage.input_tokens or 0
+            stats.output_tokens = msg.usage.output_tokens or 0
+            stats.cost_usd = _estimate_cost_usd(_model, stats.input_tokens, stats.output_tokens)
+        result = "".join(b.text for b in msg.content if b.type == "text")
+        log.info(
+            "llm.answer",
+            extra={"provider": PROVIDER, "model": _model, "input_tokens": stats.input_tokens,
+                   "output_tokens": stats.output_tokens, "latency_ms": stats.latency_ms,
+                   "cost_usd": stats.cost_usd}
+        )
+        return result, stats
 
-    return _extractive(hits)
+    return _extractive(hits), stats
 
 
 def answer_stream(question: str, hits: list[dict]):
@@ -121,34 +192,57 @@ def answer_stream(question: str, hits: list[dict]):
     Uses the configured LLM; if it's unavailable or fails before producing any
     tokens (e.g. no key, or quota exceeded), falls back to returning the most
     relevant passages verbatim so the product still gives a useful, cited answer.
+
+    Yields string tokens. As the final item, yields a LLMCallStats instance so
+    callers can persist timing and cost without a separate call.
     """
+    stats = LLMCallStats(provider=PROVIDER, model=_model)
+
     if not hits:
         yield "I don't have anything in the knowledge base about that yet."
+        yield stats
         return
+
     prompt = _prompt(question, hits)
     produced = False
     collected = []
 
     try:
         if PROVIDER == "openai_compatible":
+            t0 = time.perf_counter()
             stream = _client.chat.completions.create(
-                model=_model, max_tokens=600, stream=True,
+                model=_model, max_tokens=600, stream=True, stream_options={"include_usage": True},
                 messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
             )
             for chunk in stream:
-                delta = chunk.choices[0].delta.content
+                delta = chunk.choices[0].delta.content if chunk.choices else None
                 if delta:
                     produced = True
                     collected.append(delta)
                     yield delta
+                # OpenAI streams usage in the final chunk when stream_options include_usage=True
+                if chunk.usage:
+                    stats.input_tokens = chunk.usage.prompt_tokens or 0
+                    stats.output_tokens = chunk.usage.completion_tokens or 0
+                    stats.cost_usd = _estimate_cost_usd(_model, stats.input_tokens, stats.output_tokens)
+            stats.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
             # Post-stream check: if only bare citations were produced, emit extractive fallback
             full_response = "".join(collected)
             if _is_bare_citation(full_response):
                 yield "\n\n"
                 for word in _extractive(hits).split(" "):
                     yield word + " "
+            log.info(
+                "llm.answer_stream",
+                extra={"provider": PROVIDER, "model": _model, "input_tokens": stats.input_tokens,
+                       "output_tokens": stats.output_tokens, "latency_ms": stats.latency_ms,
+                       "cost_usd": stats.cost_usd}
+            )
+            yield stats
             return
+
         if PROVIDER == "anthropic":
+            t0 = time.perf_counter()
             with _client.messages.stream(
                 model=_model, max_tokens=600, system=SYSTEM,
                 messages=[{"role": "user", "content": prompt}],
@@ -156,13 +250,28 @@ def answer_stream(question: str, hits: list[dict]):
                 for text in stream.text_stream:
                     produced = True
                     yield text
+                # get_final_message() gives us usage after the stream closes
+                final = stream.get_final_message()
+                if final and final.usage:
+                    stats.input_tokens = final.usage.input_tokens or 0
+                    stats.output_tokens = final.usage.output_tokens or 0
+                    stats.cost_usd = _estimate_cost_usd(_model, stats.input_tokens, stats.output_tokens)
+            stats.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+            log.info(
+                "llm.answer_stream",
+                extra={"provider": PROVIDER, "model": _model, "input_tokens": stats.input_tokens,
+                       "output_tokens": stats.output_tokens, "latency_ms": stats.latency_ms,
+                       "cost_usd": stats.cost_usd}
+            )
+            yield stats
             return
+
     except Exception:
         if produced:
+            yield stats
             raise  # partial answer already sent; let the caller surface the error
 
     # Offline, or the LLM failed before emitting anything -> extractive fallback.
     for word in _extractive(hits).split(" "):
         yield word + " "
-
-
+    yield stats

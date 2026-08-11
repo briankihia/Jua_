@@ -23,6 +23,8 @@ from .config import settings
 from .db import get_session, init_db
 from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
+from .llm import LLMCallStats
+from . import semantic_cache as scache
 from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department, TallySubmissionLog, MetaLeadLog
 from .payments import verify_usdc_transfer
 from .schemas import (
@@ -61,6 +63,9 @@ app.add_middleware(
 )
 
 import traceback
+import logging
+
+log = logging.getLogger(__name__)
 from fastapi import Request
 
 @app.middleware("http")
@@ -229,6 +234,8 @@ def _seed_tiers() -> None:
 
 @app.on_event("startup")
 def _startup() -> None:
+    from .logging_config import configure_logging
+    configure_logging()
     init_db()
     _seed_tiers()
     
@@ -731,6 +738,19 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             )
 
         non_private = [v for v in allowed_visibilities(user) if v != "private"]
+
+        # --- Semantic cache check: serve repeat questions without hitting the LLM ---
+        q_emb = rag.embed([req.question])[0]
+        cached = scache.get_cached_answer(get_cache(), ws.id, req.question, q_emb)
+        if cached:
+            remaining = max(0, ws.monthly_query_limit - used)
+            return QueryResponse(
+                answer=cached["answer"],
+                sources=cached.get("sources", []),
+                credits_remaining=remaining,
+                thread_id=thread_id,
+            )
+
         # Retrieve at the lower PII floor so personal-conversation hits survive for the
         # "go talk to X" nudge; public answers are held to the stricter floor below.
         hits = rag.retrieve(
@@ -769,7 +789,7 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             remaining = max(0, ws.monthly_query_limit - used)
             return QueryResponse(answer=msg, sources=[], credits_remaining=remaining, thread_id=thread_id)
 
-        answer_text = generate_answer(req.question, public_hits)
+        answer_text, llm_stats = generate_answer(req.question, public_hits)
 
         if top_personal:
             people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
@@ -788,8 +808,16 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
                 f"You might want to collaborate with them!"
             )
 
-        # Record usage and check limits
-        s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+        # Record usage (with token/cost stats from the LLM call) and check limits
+        s.add(Usage(
+            workspace_id=ws.id,
+            user_id=user.id,
+            question=req.question,
+            input_tokens=llm_stats.input_tokens,
+            output_tokens=llm_stats.output_tokens,
+            cost_usd=llm_stats.cost_usd,
+            latency_ms=round(llm_stats.latency_ms),
+        ))
         s.commit()
         invalidate_cache(user.id)
         
@@ -828,6 +856,12 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
             )
         )
         s.commit()
+        # Store in semantic cache for future near-duplicate questions
+        scache.set_cached_answer(
+            get_cache(), ws.id, req.question, q_emb,
+            answer=answer_text,
+            sources=[sc.model_dump() for sc in sources],
+        )
         return QueryResponse(
             answer=answer_text, sources=sources, credits_remaining=remaining, thread_id=thread_id
         )
@@ -896,13 +930,17 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 return
 
             collected = []
+            llm_stats = LLMCallStats()  # will be populated by the generator's final yield
             # Only call the LLM when there's public content to ground on. If the only
             # relevant hit is a personal conversation, we go straight to the masked nudge.
             if public_hits:
                 try:
                     for chunk in generate_answer_stream(req.question, public_hits):
-                        collected.append(chunk)
-                        yield sse({"type": "token", "text": chunk})
+                        if isinstance(chunk, LLMCallStats):
+                            llm_stats = chunk  # final stats object, not a text token
+                        else:
+                            collected.append(chunk)
+                            yield sse({"type": "token", "text": chunk})
                 except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
                      detail = "the AI provider rejected the request"
                      if "insufficient_quota" in str(e) or "429" in str(e):
@@ -933,7 +971,15 @@ def query_stream(req: QueryRequest, user: User = Depends(current_user)):
                 collected.append(note)
                 yield sse({"type": "token", "text": note})
 
-            s.add(Usage(workspace_id=ws.id, user_id=user.id, question=req.question))
+            s.add(Usage(
+                workspace_id=ws.id,
+                user_id=user.id,
+                question=req.question,
+                input_tokens=llm_stats.input_tokens,
+                output_tokens=llm_stats.output_tokens,
+                cost_usd=llm_stats.cost_usd,
+                latency_ms=round(llm_stats.latency_ms),
+            ))
             s.commit()
             invalidate_cache(user.id)
             
@@ -1325,9 +1371,20 @@ def usage(user: User = Depends(current_user)):
         return {
             "total_queries": len(rows),
             "credits_used": sum(r.credits_spent for r in rows),
+            "total_input_tokens": sum(r.input_tokens for r in rows),
+            "total_output_tokens": sum(r.output_tokens for r in rows),
+            "total_cost_usd": round(sum(r.cost_usd for r in rows), 4),
+            "avg_latency_ms": round(sum(r.latency_ms for r in rows) / len(rows)) if rows else 0,
             "by_user": by_user,
             "recent": [
-                {"who": names.get(r.user_id, "?"), "question": r.question}
+                {
+                    "who": names.get(r.user_id, "?"),
+                    "question": r.question,
+                    "input_tokens": r.input_tokens,
+                    "output_tokens": r.output_tokens,
+                    "cost_usd": r.cost_usd,
+                    "latency_ms": r.latency_ms,
+                }
                 for r in rows[:10]
             ],
         }
