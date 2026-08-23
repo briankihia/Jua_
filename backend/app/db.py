@@ -40,6 +40,15 @@ engine = create_engine(settings.db_url, connect_args=connect_args, **engine_kwar
 
 
 def init_db() -> None:
+    if engine.dialect.name == "postgresql":
+        with Session(engine) as s:
+            try:
+                s.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
+                s.commit()
+            except Exception as e:
+                print(f"[DB] Note on pgvector extension: {e}")
+                s.rollback()
+
     SQLModel.metadata.create_all(engine)
     
     # Run manual migrations on SQLite for dynamic columns
@@ -234,6 +243,24 @@ def init_db() -> None:
             except Exception as e:
                 print(f"Migration error provenance: {e}")
                 s.rollback()
+
+        # Check usage columns (input_tokens, output_tokens, cost_usd, latency_ms)
+        for col_name, col_type, col_def in [
+            ("input_tokens", "INTEGER", "0"),
+            ("output_tokens", "INTEGER", "0"),
+            ("cost_usd", "FLOAT", "0.0"),
+            ("latency_ms", "INTEGER", "0"),
+        ]:
+            try:
+                s.execute(text(f"SELECT {col_name} FROM usage LIMIT 1"))
+            except Exception:
+                s.rollback()
+                try:
+                    s.execute(text(f"ALTER TABLE usage ADD COLUMN {col_name} {col_type} DEFAULT {col_def}"))
+                    s.commit()
+                except Exception as e:
+                    print(f"Migration error usage.{col_name}: {e}")
+                    s.rollback()
 
 
     _seed_demo()
