@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     chroma_dir: str = "./chroma_store"
 
     # CORS configuration (comma-separated list of allowed origins)
-    cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000,https://kuzana-v4.vercel.app"
+    cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000,https://kuzana-v4.vercel.app,https://kuzana-v5.vercel.app"
 
     @property
     def cors_origins_list(self) -> list[str]:
