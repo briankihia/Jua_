@@ -56,7 +56,8 @@ from .schemas import (
 app = FastAPI(title="Jua")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=r"^https?://.*",
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -239,18 +240,18 @@ def _startup() -> None:
     init_db()
     _seed_tiers()
     
-    # Temporarily reset password for ceez@kuzana.co to demo1234 for login recovery
+    # Sync demo users password to demo_password for seamless demo login
     try:
         from .auth import hash_password
         with get_session() as s:
-            u = s.exec(select(User).where(User.email == "ceez@kuzana.co")).first()
-            if u:
-                u.password_hash = hash_password("demo1234")
+            demo_users_list = s.exec(select(User).where(User.email.like("%@jua.co") | (User.email == "ceez@kuzana.co"))).all()
+            for u in demo_users_list:
+                u.password_hash = hash_password(settings.demo_password)
                 s.add(u)
-                s.commit()
-                print("[STARTUP] Password for ceez@kuzana.co has been reset to 'demo1234'")
+            s.commit()
+            print(f"[STARTUP] Passwords for {len(demo_users_list)} demo user(s) synced to '{settings.demo_password}'")
     except Exception as e:
-        print(f"[STARTUP] Error resetting password: {e}")
+        print(f"[STARTUP] Error resetting demo passwords: {e}")
         
     _seed_documents()
 
