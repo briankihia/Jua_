@@ -29,6 +29,8 @@ engine_kwargs = {}
 if settings.db_url.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
 else:
+    if "sslmode" not in settings.db_url.lower():
+        connect_args["sslmode"] = "require"
     engine_kwargs = {
         "pool_size": 20,
         "max_overflow": 10,

@@ -53,7 +53,16 @@ from .schemas import (
     TierConfigUpdate,
 )
 
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+
+limiter = Limiter(key_func=get_remote_address, default_limits=["120/minute"])
+
 app = FastAPI(title="Jua")
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^https?://.*",
@@ -68,6 +77,16 @@ import logging
 
 log = logging.getLogger(__name__)
 from fastapi import Request
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -376,7 +395,8 @@ def get_companies():
 
 
 @app.post("/auth/signup")
-def signup(req: SignupRequest):
+@limiter.limit("5/minute")
+def signup(request: Request, req: SignupRequest):
     with get_session() as s:
         if s.exec(select(User).where(User.email == req.email.lower())).first():
             raise HTTPException(409, "An account with that email already exists.")
@@ -429,7 +449,8 @@ def signup(req: SignupRequest):
 
 
 @app.post("/auth/login", response_model=AuthResponse)
-def login(req: LoginRequest):
+@limiter.limit("5/minute")
+def login(request: Request, req: LoginRequest):
     with get_session() as s:
         user = s.exec(select(User).where(User.email == req.email.lower())).first()
         if not user or not verify_password(req.password, user.password_hash):
@@ -623,7 +644,9 @@ def resolve_all_workspace_links(session, workspace_id: int):
 
 # --------------------------------------------------------------- ingestion ---
 @app.post("/ingest")
+@limiter.limit("10/minute")
 async def ingest(
+    request: Request,
     file: UploadFile = File(...),
     visibility: str = Form("private"),
     is_personal: bool = Form(False),
@@ -633,13 +656,32 @@ async def ingest(
 ):
     if visibility not in ("private", "management", "workspace", "department"):
         raise HTTPException(400, "Invalid visibility.")
-    raw = await file.read()
+
+    # Sanitize filename against directory traversal attacks
+    safe_filename = os.path.basename(file.filename or "uploaded_document")
+
+    # Safe chunked streaming read with 50 MB maximum size limit to protect RAM
+    MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
+    CHUNK_SIZE = 64 * 1024  # 64 KB
+    
+    total_size = 0
+    chunks = []
+    while True:
+        chunk = await file.read(CHUNK_SIZE)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > MAX_FILE_SIZE:
+            raise HTTPException(413, "File size exceeds the 50 MB maximum limit.")
+        chunks.append(chunk)
+    
+    raw = b"".join(chunks)
     
     # Extract full text and check frontmatter if markdown/text
-    full_text = rag.get_full_text(file.filename, raw)
+    full_text = rag.get_full_text(safe_filename, raw)
     fm = {}
     clean_text = full_text
-    if file.filename.lower().endswith((".md", ".markdown", ".txt")):
+    if safe_filename.lower().endswith((".md", ".markdown", ".txt")):
         fm, clean_text = rag.parse_frontmatter(full_text)
         if fm:
             raw = clean_text.encode("utf-8", errors="ignore")
@@ -662,12 +704,12 @@ async def ingest(
         elif user.role not in ("admin", "management") and department_id != user.department_id:
             raise HTTPException(403, "Members can only upload documents to their own department.")
     
-    segments = rag.extract_segments(file.filename, raw)
+    segments = rag.extract_segments(safe_filename, raw)
     if not segments:
         raise HTTPException(400, "Could not extract any text from the file.")
 
     auto_personal, auto_parts = rag.detect_personal(
-        file.filename, "\n".join(seg["text"] for seg in segments)
+        safe_filename, "\n".join(seg["text"] for seg in segments)
     )
     if not is_personal and auto_personal:
         is_personal = True
@@ -681,7 +723,7 @@ async def ingest(
         doc = Document(
             workspace_id=user.workspace_id,
             uploader_id=user.id,
-            source=file.filename,
+            source=safe_filename,
             visibility=visibility,
             is_personal=is_personal,
             participants=participants,
@@ -697,7 +739,7 @@ async def ingest(
             doc.id,
             user.workspace_id,
             user.id,
-            file.filename,
+            safe_filename,
             visibility,
             is_personal,
             raw.hex()
@@ -722,7 +764,8 @@ async def ingest(
 
 # ------------------------------------------------------------------- query ---
 @app.post("/query", response_model=QueryResponse)
-def query(req: QueryRequest, user: User = Depends(current_user)):
+@limiter.limit("30/minute")
+def query(request: Request, req: QueryRequest, user: User = Depends(current_user)):
     check_agent_scope(user, "read")
     thread_id = req.thread_id
     if not thread_id:
@@ -869,7 +912,8 @@ def query(req: QueryRequest, user: User = Depends(current_user)):
 
 
 @app.post("/query/stream")
-def query_stream(req: QueryRequest, user: User = Depends(current_user)):
+@limiter.limit("30/minute")
+def query_stream(request: Request, req: QueryRequest, user: User = Depends(current_user)):
     print(f"[QUERY.STREAM] Received question='{req.question}' from user_id={user.id}, workspace_id={user.workspace_id}")
     check_agent_scope(user, "read")
     """Server-sent events: streams answer tokens, then a final event with sources."""
