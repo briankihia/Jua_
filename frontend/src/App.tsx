@@ -118,7 +118,6 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
   const [name, setName] = useState("");
   const [companies, setCompanies] = useState<{ id: number; name: string }[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | "">("");
-  const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const [err, setErr] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,7 +127,6 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
   }, [initialMode]);
 
   useEffect(() => {
-    api.demoUsers().then(setDemo).catch(() => {});
     api.getCompanies()
       .then((list) => {
         setCompanies(list);
@@ -171,21 +169,6 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
       } else {
         setErr(e.message);
       }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function quick(u: Me) {
-    setErr("");
-    setSuccessMsg("");
-    setBusy(true);
-    try {
-      const res = await api.login(u.email, demo.password);
-      setToken(res.token);
-      await onAuthed();
-    } catch (e: any) {
-      setErr(e.message);
     } finally {
       setBusy(false);
     }
@@ -271,24 +254,6 @@ function AuthScreen({ onAuthed, initialMode = "login" }: { onAuthed: () => Promi
 
       {err && <div className="auth-err">{err}</div>}
       {successMsg && <div className="auth-ok">{successMsg}</div>}
-
-      {/* Demo quick-login */}
-      {demo.users.length > 0 && (
-        <>
-          <div className="auth-divider">
-            <span className="auth-divider-text">or try the demo</span>
-          </div>
-          <p className="auth-demo-hint">One click — log in as a Jua team member</p>
-          <div className="auth-demo-list">
-            {demo.users.map((u) => (
-              <button key={u.email} className="auth-demo-btn" disabled={busy} onClick={() => quick(u)}>
-                <span>{u.name}</span>
-                <span className="auth-demo-role">{u.role}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
     </div>
   );
 }
