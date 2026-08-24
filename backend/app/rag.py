@@ -180,11 +180,19 @@ def extract_pdf_with_llamaparse(raw: bytes, filename: str) -> list[dict]:
                 pass
 
 
+MAX_DOC_PAGES = 500
+MAX_EXTRACTED_CHARS = 5_000_000
+
+
 def extract_pdf_with_tables(raw: bytes) -> list[dict]:
     import pdfplumber
     segs = []
+    total_chars = 0
     with pdfplumber.open(io.BytesIO(raw)) as pdf:
         for i, page in enumerate(pdf.pages, start=1):
+            if i > MAX_DOC_PAGES:
+                print(f"[RAG.SAFETY] Reached maximum allowed pages ({MAX_DOC_PAGES}). Skipping remaining pages.")
+                break
             # Extract text preserving page layout
             text = page.extract_text(layout=True) or ""
             raw_tables = page.extract_tables()
@@ -222,6 +230,13 @@ def extract_pdf_with_tables(raw: bytes) -> list[dict]:
                 text += "\n\n### Extracted Page Tables:\n" + "\n\n".join(markdown_tables)
                 
             if text.strip():
+                total_chars += len(text)
+                if total_chars > MAX_EXTRACTED_CHARS:
+                    print(f"[RAG.SAFETY] Document exceeded max extracted characters limit ({MAX_EXTRACTED_CHARS}). Truncating.")
+                    remaining = MAX_EXTRACTED_CHARS - (total_chars - len(text))
+                    if remaining > 0:
+                        segs.append({"loc": f"p.{i}", "text": text[:remaining]})
+                    break
                 segs.append({"loc": f"p.{i}", "text": text})
     return segs
 
