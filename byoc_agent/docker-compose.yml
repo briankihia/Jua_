@@ -1,0 +1,20 @@
+version: "3.8"
+
+services:
+  kuzana-runner:
+    image: kuzana/byoc-agent:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kuzana-byoc-agent
+    restart: unless-stopped
+    environment:
+      - KUZANA_CONTROL_PLANE_URL=${KUZANA_CONTROL_PLANE_URL:-https://api.kuzana.io}
+      - KUZANA_TENANT_TOKEN=${KUZANA_TENANT_TOKEN}
+      - LLM_PROVIDER=${LLM_PROVIDER:-anthropic}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - HEARTBEAT_INTERVAL_SECONDS=15
+    volumes:
+      - ./private_docs:/app/private_docs
+      - ./data:/app/data
