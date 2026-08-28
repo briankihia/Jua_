@@ -382,6 +382,7 @@ async function handle_tally_webhook(request: Request):
           <ul>
             <li><a href="#guardrail">Guardrails</a></li>
             <li><a href="#departments">Departments</a></li>
+            <li><a href="#byoc">Private Cloud</a></li>
             <li><a href="#graph">Graph</a></li>
             <li><a href="#privacy">Privacy</a></li>
             <li><a href="#analytics">Analytics</a></li>
@@ -510,6 +511,14 @@ async function handle_tally_webhook(request: Request):
               </svg>
               <h3>Agentic & MCP-ready</h3>
               <p>Connect your workspace directly to Claude Desktop, Cursor, or custom AI agents over a native SSE Model Context Protocol link.</p>
+            </div>
+            <div className="feature reveal">
+              <svg className="fic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+                <path d="M12 12v6m-3-3 3-3 3 3"/>
+              </svg>
+              <h3>Private Cloud (BYOC)</h3>
+              <p>Keep confidential files and AI inside your own AWS, Azure, GCP, or office server with zero technical headache.</p>
             </div>
           </div>
         </div>
@@ -642,6 +651,126 @@ async function handle_tally_webhook(request: Request):
               <div className="dept-card">
                 <h4>👥 Admin Controls</h4>
                 <p>Workspace Admins create departments, assign colleagues, and promote high-value department documents to workspace-wide visibility.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* BYOC / PRIVATE CLOUD SECTION */}
+      <section id="byoc" className="byoc-section">
+        <div className="wrap">
+          <div className="section-label">Enterprise Privacy · BYOC</div>
+          <h2>Your files, your cloud — 100% in your control.</h2>
+          <p className="section-sub">
+            Whether you want instant zero-setup cloud search or complete in-house data custody, Jua gives you the freedom to choose.
+          </p>
+
+          <div className="byoc-grid reveal">
+            {/* Mode 1: Cloud Managed */}
+            <div className="byoc-mode-card">
+              <div>
+                <span className="byoc-mode-badge standard">☁️ Cloud-Managed (Standard)</span>
+                <h3>Instant Zero-Setup</h3>
+                <p>
+                  Upload your policies and guides directly in your web browser. Jua securely indexes your documents in our multi-tenant cloud so your team can ask questions right away.
+                </p>
+                <ul className="byoc-features-list">
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2.5" style={{ width: 16, height: 16 }}>
+                      <path d="M20 6L9 17l-5-5"/>
+                    </svg>
+                    Ready in 30 seconds — no IT setup needed
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2.5" style={{ width: 16, height: 16 }}>
+                      <path d="M20 6L9 17l-5-5"/>
+                    </svg>
+                    Automatic updates and lightning-fast search
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2.5" style={{ width: 16, height: 16 }}>
+                      <path d="M20 6L9 17l-5-5"/>
+                    </svg>
+                    Pay-as-you-go with on-chain USDC credits
+                  </li>
+                </ul>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <span style={{ fontSize: 12, color: "var(--muted-2)" }}>Best for: Startups, SMEs & fast-moving teams</span>
+              </div>
+            </div>
+
+            {/* Mode 2: Private Cloud / BYOC */}
+            <div className="byoc-mode-card featured">
+              <div>
+                <span className="byoc-mode-badge highlight">🏢 Private Cloud (BYOC)</span>
+                <h3>100% In-House Data Custody</h3>
+                <p>
+                  Run our lightweight runner inside your own AWS, Azure, GCP, or company server. All document searches and AI answers happen privately on your machines — raw files never leave your network.
+                </p>
+                <ul className="byoc-features-list">
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--green)" strokeWidth="2.5" style={{ width: 16, height: 16 }}>
+                      <path d="M20 6L9 17l-5-5"/>
+                    </svg>
+                    <span><strong>Zero data leaves your network</strong> (Confidential & HIPAA ready)</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--green)" strokeWidth="2.5" style={{ width: 16, height: 16 }}>
+                      <path d="M20 6L9 17l-5-5"/>
+                    </svg>
+                    <span><strong>Zero open firewall ports</strong> — secure outbound tunnel</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--green)" strokeWidth="2.5" style={{ width: 16, height: 16 }}>
+                      <path d="M20 6L9 17l-5-5"/>
+                    </svg>
+                    <span>Same clean web dashboard for all your employees</span>
+                  </li>
+                </ul>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <span style={{ fontSize: 12, color: "var(--green)" }}>Best for: Enterprises, Legal, Healthcare & Finance</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 3 Step Onboarding Card */}
+          <div className="byoc-steps-container reveal">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div>
+                <h3 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 700 }}>How to use Private Cloud (BYOC)</h3>
+                <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>Three simple steps to connect your company's private cloud to Jua:</p>
+              </div>
+              <button className="btn btn-primary" style={{ padding: "8px 16px", fontSize: 13 }} onClick={() => onShowAuth("login")}>
+                Try in Dashboard →
+              </button>
+            </div>
+
+            <div className="byoc-steps-grid">
+              <div className="byoc-step-box">
+                <div className="byoc-step-num">1</div>
+                <div className="byoc-step-content">
+                  <h4>Switch to Private Cloud</h4>
+                  <p>In your <strong>Workspace Admin</strong> settings, select "Private Cloud (BYOC)" as your deployment mode.</p>
+                </div>
+              </div>
+
+              <div className="byoc-step-box">
+                <div className="byoc-step-num">2</div>
+                <div className="byoc-step-content">
+                  <h4>Get Your Secret Key</h4>
+                  <p>Click "Generate Agent Token" to create a private, encrypted access key for your company runner.</p>
+                </div>
+              </div>
+
+              <div className="byoc-step-box">
+                <div className="byoc-step-num">3</div>
+                <div className="byoc-step-content">
+                  <h4>Start Your Runner</h4>
+                  <p>Launch our 1-line Docker command on your server. Your private knowledge base is now live and fully protected!</p>
+                </div>
               </div>
             </div>
           </div>
@@ -1203,9 +1332,29 @@ async function handle_tally_webhook(request: Request):
           <p className="section-sub">Everything you need to know about Jua's enterprise security, department permissions, live sync, and AI agent integrations.</p>
           
           <div className="faq-accordion reveal">
-            {/* ITEM 1 */}
+            {/* BYOC FAQ ITEM */}
             <div className={`faq-item ${openFaq === 0 ? "active" : ""}`}>
               <button className="faq-question" onClick={() => setOpenFaq(openFaq === 0 ? null : 0)}>
+                <span>Can we keep all our confidential files and AI inside our own private cloud?</span>
+                <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div className="faq-answer">
+                <div className="faq-answer-inner">
+                  <p>
+                    <strong>Yes, absolutely!</strong> With our new <strong>Private Cloud (BYOC)</strong> feature, your organization can run our lightweight runner container inside your own AWS, Azure, Google Cloud, or on-premise server.
+                  </p>
+                  <p style={{ marginTop: "10px" }}>
+                    All document indexing, vector searches, and AI answers happen 100% inside your private network. Raw files never leave your infrastructure, while your team still gets the same clean, cited Jua web dashboard.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ITEM 1 */}
+            <div className={`faq-item ${openFaq === 1 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 1 ? null : 1)}>
                 <span>Can't our company just use a Claude Skill or Custom GPT?</span>
                 <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 9l6 6 6-6"/>
@@ -1224,8 +1373,8 @@ async function handle_tally_webhook(request: Request):
             </div>
 
             {/* ITEM 2 */}
-            <div className={`faq-item ${openFaq === 1 ? "active" : ""}`}>
-              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 1 ? null : 1)}>
+            <div className={`faq-item ${openFaq === 2 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 2 ? null : 2)}>
                 <span>How does department-level privacy and scoped search work?</span>
                 <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 9l6 6 6-6"/>
@@ -1244,8 +1393,8 @@ async function handle_tally_webhook(request: Request):
             </div>
 
             {/* ITEM 3 */}
-            <div className={`faq-item ${openFaq === 2 ? "active" : ""}`}>
-              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 2 ? null : 2)}>
+            <div className={`faq-item ${openFaq === 3 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 3 ? null : 3)}>
                 <span>How does continuous vault sync keep our knowledge updated in real-time?</span>
                 <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 9l6 6 6-6"/>
@@ -1264,8 +1413,8 @@ async function handle_tally_webhook(request: Request):
             </div>
 
             {/* ITEM 4 */}
-            <div className={`faq-item ${openFaq === 3 ? "active" : ""}`}>
-              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 3 ? null : 3)}>
+            <div className={`faq-item ${openFaq === 4 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 4 ? null : 4)}>
                 <span>How do Avalanche USDC credit payments work for organizations?</span>
                 <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 9l6 6 6-6"/>
@@ -1284,8 +1433,8 @@ async function handle_tally_webhook(request: Request):
             </div>
 
             {/* ITEM 5 */}
-            <div className={`faq-item ${openFaq === 4 ? "active" : ""}`}>
-              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 4 ? null : 4)}>
+            <div className={`faq-item ${openFaq === 5 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 5 ? null : 5)}>
                 <span>Can admins audit search activity and detect knowledge gaps?</span>
                 <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 9l6 6 6-6"/>
@@ -1304,8 +1453,8 @@ async function handle_tally_webhook(request: Request):
             </div>
 
             {/* ITEM 6 */}
-            <div className={`faq-item ${openFaq === 5 ? "active" : ""}`}>
-              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 5 ? null : 5)}>
+            <div className={`faq-item ${openFaq === 6 ? "active" : ""}`}>
+              <button className="faq-question" onClick={() => setOpenFaq(openFaq === 6 ? null : 6)}>
                 <span>How does Jua integrate with Claude Desktop and Cursor via MCP?</span>
                 <svg className="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 9l6 6 6-6"/>
