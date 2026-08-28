@@ -20,6 +20,7 @@ from .models import (
     TallySubmissionLog,
     MetaIntegrationConfig,
     MetaLeadLog,
+    ClientDeployment,
 )
 
 
