@@ -195,6 +195,16 @@ export const api = {
       body: JSON.stringify(body),
     }).then(handle),
   getMetaInsights: () => fetch(`${BASE}/api/v1/integrations/meta/insights`, { headers: headers() }).then(handle),
+
+  getByocStatus: () => fetch(`${BASE}/api/v1/byoc/status`, { headers: headers() }).then(handle),
+  generateByocToken: () => fetch(`${BASE}/api/v1/byoc/token`, { method: "POST", headers: headers() }).then(handle),
+  updateByocMode: (deployment_mode: string) =>
+    fetch(`${BASE}/api/v1/byoc/mode`, {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ deployment_mode }),
+    }).then(handle),
 };
+
 
 

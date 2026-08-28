@@ -161,3 +161,24 @@ class TierConfigUpdate(BaseModel):
     monthly_query_limit: int
     max_users: int
 
+
+class ByocModeUpdate(BaseModel):
+    deployment_mode: str  # "managed" | "byoc_agent" | "privatelink"
+
+
+class ByocTokenResponse(BaseModel):
+    token: str
+    workspace_id: int
+
+
+class ByocStatusResponse(BaseModel):
+    workspace_id: int
+    deployment_mode: str
+    agent_status: str
+    agent_version: str
+    last_heartbeat: Optional[datetime] = None
+    total_local_docs: int = 0
+    capabilities: dict = {}
+    has_token: bool = False
+
+

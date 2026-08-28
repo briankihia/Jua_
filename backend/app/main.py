@@ -25,7 +25,7 @@ from .llm import answer as generate_answer
 from .llm import answer_stream as generate_answer_stream
 from .llm import LLMCallStats
 from . import semantic_cache as scache
-from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department, TallySubmissionLog, MetaLeadLog
+from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department, TallySubmissionLog, MetaLeadLog, ClientDeployment
 from .payments import verify_usdc_transfer
 from .schemas import (
     AuthResponse,
@@ -134,6 +134,9 @@ app.include_router(tally_router)
 
 from .meta_router import router as meta_router
 app.include_router(meta_router)
+
+from .byoc_router import router as byoc_router, tunnel_manager
+app.include_router(byoc_router)
 
 
 
@@ -765,7 +768,7 @@ async def ingest(
 # ------------------------------------------------------------------- query ---
 @app.post("/query", response_model=QueryResponse)
 @limiter.limit("30/minute")
-def query(request: Request, req: QueryRequest, user: User = Depends(current_user)):
+async def query(request: Request, req: QueryRequest, user: User = Depends(current_user)):
     check_agent_scope(user, "read")
     thread_id = req.thread_id
     if not thread_id:
@@ -780,6 +783,85 @@ def query(request: Request, req: QueryRequest, user: User = Depends(current_user
             raise HTTPException(
                 402, f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."
             )
+
+        deployment = s.exec(
+            select(ClientDeployment).where(ClientDeployment.workspace_id == user.workspace_id)
+        ).first()
+        is_byoc = deployment is not None and deployment.deployment_mode == "byoc_agent"
+
+        if is_byoc:
+            if not tunnel_manager.is_online(user.workspace_id):
+                raise HTTPException(
+                    503,
+                    "Your BYOC Private Cloud Runner is currently offline. Please start the agent container in your VPC or switch to Managed mode in Workspace Admin.",
+                )
+
+            collected = []
+            sources = []
+            stats = {}
+            user_ctx = {
+                "user_id": user.id,
+                "name": user.name,
+                "role": user.role,
+                "department_id": user.department_id,
+            }
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+
+            async for event in tunnel_manager.dispatch_query_stream(
+                workspace_id=ws.id,
+                job_id=thread_id,
+                query=req.question,
+                user_context=user_ctx,
+                scope=req.scope or "workspace",
+            ):
+                if event.get("type") == "token":
+                    collected.append(event.get("text", ""))
+                elif event.get("type") == "done":
+                    sources = event.get("sources", [])
+                    stats = event.get("stats", {})
+                elif event.get("type") == "error":
+                    raise HTTPException(502, f"BYOC Agent error: {event.get('message')}")
+
+            full_answer = "".join(collected)
+            s.add(
+                ChatMessage(
+                    workspace_id=ws.id,
+                    user_id=user.id,
+                    role="assistant",
+                    content=full_answer,
+                    sources=json.dumps(sources),
+                    is_private=req.is_private,
+                    thread_id=thread_id,
+                )
+            )
+            s.add(
+                Usage(
+                    workspace_id=ws.id,
+                    user_id=user.id,
+                    question=req.question,
+                    input_tokens=stats.get("input_tokens", 0),
+                    output_tokens=stats.get("output_tokens", 0),
+                    cost_usd=stats.get("cost_usd", 0.0),
+                    latency_ms=round(stats.get("latency_ms", 0)),
+                )
+            )
+            s.commit()
+            invalidate_cache(user.id)
+            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+            remaining = max(0, ws.monthly_query_limit - used)
+
+            formatted_sources = []
+            for idx, sc in enumerate(sources):
+                formatted_sources.append(
+                    Source(
+                        n=sc.get("n", idx + 1),
+                        source=sc.get("source", "private_doc"),
+                        loc=sc.get("loc", ""),
+                        snippet=sc.get("snippet", "")[:200],
+                        similarity=float(sc.get("similarity", 0.0)),
+                    )
+                )
+            return QueryResponse(answer=full_answer, sources=formatted_sources, credits_remaining=remaining, thread_id=thread_id)
 
         non_private = [v for v in allowed_visibilities(user) if v != "private"]
 
@@ -925,7 +1007,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
     def sse(payload: dict) -> str:
         return f"data: {json.dumps(payload)}\n\n"
 
-    def gen():
+    async def gen():
         print(f"[QUERY.STREAM.GEN] Starting SSE generation for thread_id={thread_id}")
         try:
             with get_session() as s:
@@ -935,6 +1017,80 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                 if used >= ws.monthly_query_limit:
                     print(f"[QUERY.STREAM.GEN] User {user.id} out of queries ({used}/{ws.monthly_query_limit})")
                     yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
+                    return
+
+                deployment = s.exec(
+                    select(ClientDeployment).where(ClientDeployment.workspace_id == user.workspace_id)
+                ).first()
+                is_byoc = deployment is not None and deployment.deployment_mode == "byoc_agent"
+
+                if is_byoc:
+                    if not tunnel_manager.is_online(user.workspace_id):
+                        yield sse({"type": "error", "message": "Your BYOC Private Cloud Runner is currently offline. Please start the agent container in your VPC or switch to Managed mode in Workspace Admin."})
+                        return
+
+                    collected = []
+                    sources = []
+                    stats = {}
+                    user_ctx = {
+                        "user_id": user.id,
+                        "name": user.name,
+                        "role": user.role,
+                        "department_id": user.department_id,
+                    }
+                    s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+                    s.commit()
+
+                    async for event in tunnel_manager.dispatch_query_stream(
+                        workspace_id=ws.id,
+                        job_id=thread_id,
+                        query=req.question,
+                        user_context=user_ctx,
+                        scope=req.scope or "workspace",
+                    ):
+                        if event.get("type") == "token":
+                            collected.append(event.get("text", ""))
+                            yield sse({"type": "token", "text": event.get("text", "")})
+                        elif event.get("type") == "done":
+                            sources = event.get("sources", [])
+                            stats = event.get("stats", {})
+                        elif event.get("type") == "error":
+                            yield sse({"type": "error", "message": event.get("message", "Error from BYOC Agent")})
+                            return
+
+                    full_answer = "".join(collected)
+                    s.add(
+                        ChatMessage(
+                            workspace_id=ws.id,
+                            user_id=user.id,
+                            role="assistant",
+                            content=full_answer,
+                            sources=json.dumps(sources),
+                            thread_id=thread_id,
+                        )
+                    )
+                    s.add(
+                        Usage(
+                            workspace_id=ws.id,
+                            user_id=user.id,
+                            question=req.question,
+                            input_tokens=stats.get("input_tokens", 0),
+                            output_tokens=stats.get("output_tokens", 0),
+                            cost_usd=stats.get("cost_usd", 0.0),
+                            latency_ms=round(stats.get("latency_ms", 0)),
+                        )
+                    )
+                    s.commit()
+                    invalidate_cache(user.id)
+
+                    used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
+                    remaining = max(0, ws.monthly_query_limit - used)
+                    yield sse({
+                        "type": "done",
+                        "sources": sources,
+                        "credits_remaining": remaining,
+                        "thread_id": thread_id,
+                    })
                     return
 
                 non_private = [v for v in allowed_visibilities(user) if v != "private"]

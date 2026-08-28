@@ -293,7 +293,7 @@ function ChatApp({
   const [demo, setDemo] = useState<{ password: string; users: Me[] }>({ password: "", users: [] });
   const chatRef = useRef<HTMLDivElement>(null);
   const [editingDocId, setEditingDocId] = useState<number | "new" | null>(null);
-  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "integrations" | "super-admin" | "developer">("chat");
+  const [activeView, setActiveView] = useState<"chat" | "docs" | "graph" | "billing" | "admin" | "integrations" | "byoc" | "super-admin" | "developer">("chat");
 
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -521,6 +521,15 @@ function ChatApp({
               onClick={() => { setActiveView("admin"); setIsNavOpen(false); }}
             >
               🛡️ Workspace Admin
+            </button>
+          )}
+
+          {me.role === "admin" && (
+            <button
+              className={`nav-item ${activeView === "byoc" ? "active" : ""}`}
+              onClick={() => { setActiveView("byoc"); setIsNavOpen(false); }}
+            >
+              🏢 Private Cloud (BYOC)
             </button>
           )}
 
@@ -774,6 +783,10 @@ function ChatApp({
 
         {activeView === "integrations" && (me.role === "admin" || me.role === "management") && (
           <IntegrationsHubPanel me={me} />
+        )}
+
+        {activeView === "byoc" && me.role === "admin" && (
+          <ByocDeploymentPanel me={me} />
         )}
 
         {activeView === "super-admin" && me.role === "super_admin" && (
@@ -4116,6 +4129,235 @@ function MetaIntegrationPanel({ me }: { me: Me }) {
     </div>
   );
 }
+
+function ByocDeploymentPanel({ me }: { me: Me }) {
+  const [status, setStatus] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState<string>("managed");
+  const [newToken, setNewToken] = useState<string>("");
+  const [copied, setCopied] = useState(false);
+  const [savingMode, setSavingMode] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
+
+  const fetchStatus = async () => {
+    try {
+      setLoading(true);
+      const res = await api.getByocStatus();
+      setStatus(res);
+      setMode(res.deployment_mode);
+    } catch (e: any) {
+      setErrorMsg(e.message || "Failed to load BYOC status");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchStatus();
+    const interval = setInterval(fetchStatus, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleSaveMode = async (newMode: string) => {
+    setSavingMode(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      const res = await api.updateByocMode(newMode);
+      setStatus(res);
+      setMode(res.deployment_mode);
+      setSuccessMsg(`Deployment mode switched to "${newMode === "byoc_agent" ? "Private Cloud (BYOC Agent)" : "Cloud-Managed"}".`);
+    } catch (e: any) {
+      setErrorMsg(e.message || "Failed to update deployment mode");
+    } finally {
+      setSavingMode(false);
+    }
+  };
+
+  const handleGenerateToken = async () => {
+    setErrorMsg("");
+    try {
+      const res = await api.generateByocToken();
+      setNewToken(res.token);
+      fetchStatus();
+    } catch (e: any) {
+      setErrorMsg(e.message || "Failed to generate agent token");
+    }
+  };
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const activeToken = newToken || (status?.has_token ? "kzn_byoc_••••••••••••••••••••••••" : "");
+  const dockerCmd = `docker run -d \\
+  --name kuzana-byoc-agent \\
+  -e KUZANA_CONTROL_PLANE_URL="${window.location.origin}" \\
+  -e KUZANA_TENANT_TOKEN="${newToken || 'YOUR_AGENT_TOKEN_HERE'}" \\
+  -e LLM_PROVIDER="anthropic" \\
+  -e ANTHROPIC_API_KEY="sk-ant-..." \\
+  -v $(pwd)/private_docs:/app/private_docs \\
+  -v $(pwd)/data:/app/data \\
+  kuzana/byoc-agent:latest`;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900 }}>
+      <div>
+        <h2 style={{ margin: "0 0 6px", fontSize: 20, fontWeight: 700 }}>🏢 Private Cloud / BYOC Runner</h2>
+        <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
+          Maintain 100% data custody in your private AWS, GCP, Azure VPC or on-premise infrastructure. Raw documents and vector embeddings never leave your network.
+        </p>
+      </div>
+
+      {errorMsg && <div style={{ padding: "10px 14px", borderRadius: 8, background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.3)", color: "#f87171", fontSize: 13 }}>{errorMsg}</div>}
+      {successMsg && <div style={{ padding: "10px 14px", borderRadius: 8, background: "rgba(16,185,129,0.15)", border: "1px solid rgba(16,185,129,0.3)", color: "#34d399", fontSize: 13 }}>{successMsg}</div>}
+
+      <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 12, padding: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+          <div>
+            <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted)", fontWeight: 600 }}>Current Tunnel Status</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
+              <span style={{
+                display: "inline-block",
+                width: 10,
+                height: 10,
+                borderRadius: "50%",
+                background: status?.agent_status === "online" ? "#10B981" : (mode === "byoc_agent" ? "#EF4444" : "#6B7280"),
+                boxShadow: status?.agent_status === "online" ? "0 0 10px #10B981" : "none"
+              }} />
+              <span style={{ fontSize: 16, fontWeight: 700 }}>
+                {mode === "managed" ? "Cloud-Managed Mode (SaaS)" : (status?.agent_status === "online" ? "Connected (Agent Online)" : "Disconnected (Agent Offline)")}
+              </span>
+            </div>
+          </div>
+          <button className="secondary" onClick={fetchStatus} disabled={loading} style={{ padding: "6px 12px", fontSize: 12 }}>
+            🔄 Refresh Status
+          </button>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 14 }}>
+          <div style={{ background: "rgba(0,0,0,0.2)", padding: 12, borderRadius: 8 }}>
+            <div style={{ fontSize: 11, color: "var(--muted)" }}>Deployment Mode</div>
+            <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{mode === "byoc_agent" ? "Private VPC (BYOC)" : "Managed Cloud"}</div>
+          </div>
+          <div style={{ background: "rgba(0,0,0,0.2)", padding: 12, borderRadius: 8 }}>
+            <div style={{ fontSize: 11, color: "var(--muted)" }}>Runner Version</div>
+            <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{status?.agent_version || "1.0.0"}</div>
+          </div>
+          <div style={{ background: "rgba(0,0,0,0.2)", padding: 12, borderRadius: 8 }}>
+            <div style={{ fontSize: 11, color: "var(--muted)" }}>Indexed Local Chunks</div>
+            <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{status?.total_local_docs || 0}</div>
+          </div>
+          <div style={{ background: "rgba(0,0,0,0.2)", padding: 12, borderRadius: 8 }}>
+            <div style={{ fontSize: 11, color: "var(--muted)" }}>Last Heartbeat</div>
+            <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>
+              {status?.last_heartbeat ? new Date(status.last_heartbeat).toLocaleTimeString() : "Never"}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 12, padding: 20 }}>
+        <h3 style={{ margin: "0 0 12px", fontSize: 15, fontWeight: 600 }}>⚙️ Configure Workspace Deployment Mode</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 16 }}>
+          <div
+            onClick={() => handleSaveMode("managed")}
+            style={{
+              padding: 16,
+              borderRadius: 10,
+              border: mode === "managed" ? "2px solid #6366f1" : "1px solid rgba(255,255,255,0.1)",
+              background: mode === "managed" ? "rgba(99,102,241,0.1)" : "rgba(0,0,0,0.2)",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>☁️ Cloud-Managed (Standard)</div>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+              Kuzana handles document storage, chunking, and vectors in our multi-tenant cloud. Fastest zero-setup experience.
+            </p>
+          </div>
+
+          <div
+            onClick={() => handleSaveMode("byoc_agent")}
+            style={{
+              padding: 16,
+              borderRadius: 10,
+              border: mode === "byoc_agent" ? "2px solid #10B981" : "1px solid rgba(255,255,255,0.1)",
+              background: mode === "byoc_agent" ? "rgba(16,185,129,0.1)" : "rgba(0,0,0,0.2)",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>🏢 Private Cloud (BYOC Runner)</div>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+              Your company documents and vectors stay 100% inside your VPC. Egress-only WebSocket tunnel routes queries directly to your runner.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 12, padding: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: "0 0 4px", fontSize: 15, fontWeight: 600 }}>🔑 Agent Registration Token</h3>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+              Pass this token to your BYOC Runner container so it can securely authenticate with your workspace.
+            </p>
+          </div>
+          <button className="primary" onClick={handleGenerateToken} style={{ padding: "8px 14px", fontSize: 12 }}>
+            {status?.has_token ? "🔄 Rotate Token" : "✨ Generate Token"}
+          </button>
+        </div>
+
+        {activeToken ? (
+          <div style={{ display: "flex", gap: 10, alignItems: "center", background: "rgba(0,0,0,0.3)", padding: "10px 14px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.1)" }}>
+            <span style={{ fontFamily: "monospace", fontSize: 13, flex: 1, wordBreak: "break-all" }}>
+              {activeToken}
+            </span>
+            {newToken && (
+              <button className="secondary" onClick={() => copyToClipboard(newToken)} style={{ padding: "6px 12px", fontSize: 12 }}>
+                {copied ? "✓ Copied!" : "📋 Copy"}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div style={{ padding: "12px", background: "rgba(255,255,255,0.02)", borderRadius: 8, fontSize: 13, color: "var(--muted)" }}>
+            No agent token generated yet. Click "Generate Token" above to get started.
+          </div>
+        )}
+      </div>
+
+      <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 12, padding: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: "0 0 4px", fontSize: 15, fontWeight: 600 }}>🚀 1-Minute Docker Launch Command</h3>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+              Run this command on your internal server or cloud VM to launch the BYOC runner:
+            </p>
+          </div>
+          <button className="secondary" onClick={() => copyToClipboard(dockerCmd)} style={{ padding: "6px 12px", fontSize: 12 }}>
+            {copied ? "✓ Copied!" : "📋 Copy Command"}
+          </button>
+        </div>
+
+        <pre style={{
+          background: "#0d1117",
+          padding: 16,
+          borderRadius: 8,
+          fontSize: 12,
+          color: "#e6edf3",
+          overflowX: "auto",
+          fontFamily: "monospace",
+          border: "1px solid rgba(255,255,255,0.1)"
+        }}>
+          {dockerCmd}
+        </pre>
+      </div>
+    </div>
+  );
+}
+
 
 
 

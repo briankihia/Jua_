@@ -215,5 +215,20 @@ class MetaLeadLog(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
+class ClientDeployment(SQLModel, table=True):
+    __tablename__ = "client_deployment"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True, unique=True)
+    deployment_mode: str = "managed"  # "managed" | "byoc_agent" | "privatelink"
+    agent_token_hash: str = ""
+    agent_status: str = "disconnected"  # "online" | "disconnected" | "error"
+    agent_version: str = "1.0.0"
+    total_local_docs: int = 0
+    capabilities: str = "{}"  # JSON string
+    last_heartbeat: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=_now)
+
+
+
 
 
