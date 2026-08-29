@@ -799,11 +799,14 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
             collected = []
             sources = []
             stats = {}
+            dept = s.get(Department, user.department_id) if user.department_id else None
             user_ctx = {
                 "user_id": user.id,
                 "name": user.name,
+                "email": user.email,
                 "role": user.role,
                 "department_id": user.department_id,
+                "department_name": dept.name if dept else None,
             }
             s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
 
@@ -1032,11 +1035,14 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                     collected = []
                     sources = []
                     stats = {}
+                    dept = s.get(Department, user.department_id) if user.department_id else None
                     user_ctx = {
                         "user_id": user.id,
                         "name": user.name,
+                        "email": user.email,
                         "role": user.role,
                         "department_id": user.department_id,
+                        "department_name": dept.name if dept else None,
                     }
                     s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
                     s.commit()
