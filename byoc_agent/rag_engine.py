@@ -1,10 +1,11 @@
 import asyncio
+import fnmatch
 import json
 import logging
 import os
 import re
 import time
-from typing import AsyncGenerator, Dict, List, Tuple
+from typing import AsyncGenerator, Dict, List, Optional, Tuple
 import numpy as np
 
 log = logging.getLogger("byoc_rag")
@@ -14,6 +15,207 @@ def _normalize(m: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(m, axis=-1, keepdims=True)
     norms[norms == 0] = 1.0
     return m / norms
+
+
+def parse_frontmatter(content: str) -> Tuple[Dict, str]:
+    """
+    Extracts YAML/key-value frontmatter if present at the start of markdown/text content.
+    Returns (metadata_dict, stripped_content).
+    """
+    if not content.startswith("---"):
+        return {}, content
+
+    match = re.match(r"^---\s*\r?\n(.*?)\r?\n(?:---|...)\s*\r?\n(.*)$", content, re.DOTALL)
+    if not match:
+        return {}, content
+
+    raw_header, stripped_content = match.group(1), match.group(2)
+    meta = {}
+
+    for line in raw_header.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            k = k.strip().lower()
+            v = v.strip().strip("'\"")
+            if v.isdigit():
+                meta[k] = int(v)
+            else:
+                meta[k] = v
+
+    return meta, stripped_content
+
+
+def load_manifest(docs_dir: str) -> Dict:
+    """Loads manifest.json from docs_dir if present."""
+    manifest_path = os.path.join(docs_dir, "manifest.json")
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                log.info(f"[BYOC.MANIFEST] Loaded manifest rules from {manifest_path}")
+                return data
+        except Exception as e:
+            log.warning(f"[BYOC.MANIFEST] Could not load {manifest_path}: {e}")
+    return {}
+
+
+def match_manifest_rules(rel_path: str, manifest: Dict) -> Optional[Dict]:
+    """Matches a relative file path against manifest overrides and wildcard rules."""
+    if not manifest:
+        return None
+
+    normalized_path = rel_path.replace("\\", "/")
+    filename = os.path.basename(normalized_path)
+
+    # 1. Exact overrides (full path or filename)
+    overrides = manifest.get("overrides", {})
+    if normalized_path in overrides:
+        return dict(overrides[normalized_path])
+    if filename in overrides:
+        return dict(overrides[filename])
+
+    # 2. Wildcard pattern rules
+    rules = manifest.get("rules", [])
+    for rule in rules:
+        pattern = rule.get("pattern", "")
+        if not pattern:
+            continue
+        if fnmatch.fnmatch(normalized_path.lower(), pattern.lower()) or fnmatch.fnmatch(filename.lower(), pattern.lower()):
+            return dict(rule)
+
+    return None
+
+
+def infer_subfolder_metadata(rel_path: str) -> Optional[Dict]:
+    """Infers visibility and department from directory subfolders."""
+    normalized = rel_path.replace("\\", "/")
+    parts = [p for p in normalized.split("/") if p]
+
+    if len(parts) > 1:
+        top = parts[0].lower()
+        if top in ("departments", "department", "dept"):
+            dept_name = parts[1]
+            return {"visibility": "department", "department": dept_name}
+        elif top in ("management", "mgmt", "exec", "executive", "admin"):
+            return {"visibility": "management"}
+        elif top in ("users", "user", "personal", "private"):
+            sub = parts[1]
+            if sub.startswith("user_") and sub[5:].isdigit():
+                return {"visibility": "private", "uploader_id": int(sub[5:])}
+            elif "@" in sub:
+                return {"visibility": "private", "owner_email": sub.lower()}
+            return {"visibility": "private"}
+        elif top in ("workspace", "public", "company", "shared"):
+            return {"visibility": "workspace"}
+
+    return None
+
+
+def resolve_hybrid_metadata(rel_path: str, content: str, manifest: Dict) -> Tuple[Dict, str]:
+    """
+    4-Tier Fallback Hierarchy:
+    1. YAML Frontmatter (Highest Priority)
+    2. manifest.json Rules & Overrides
+    3. Subfolder Path Extraction
+    4. Workspace Default (Company-wide)
+    """
+    # Tier 1: YAML Frontmatter
+    fm, clean_content = parse_frontmatter(content)
+    if fm and any(k in fm for k in ("visibility", "department", "department_id", "uploader_id", "owner_email", "owner")):
+        res = dict(fm)
+        if "owner" in res and "owner_email" not in res:
+            res["owner_email"] = res["owner"]
+        if "visibility" not in res:
+            if "department" in res or "department_id" in res:
+                res["visibility"] = "department"
+            elif "uploader_id" in res or "owner_email" in res:
+                res["visibility"] = "private"
+            else:
+                res["visibility"] = "workspace"
+        return res, clean_content
+
+    # Tier 2: manifest.json Rules & Overrides
+    manifest_match = match_manifest_rules(rel_path, manifest)
+    if manifest_match:
+        res = dict(manifest_match)
+        if "owner" in res and "owner_email" not in res:
+            res["owner_email"] = res["owner"]
+        if "visibility" not in res:
+            res["visibility"] = "department" if "department" in res else "workspace"
+        return res, clean_content
+
+    # Tier 3: Subfolder Path Extraction
+    subfolder_match = infer_subfolder_metadata(rel_path)
+    if subfolder_match:
+        return subfolder_match, clean_content
+
+    # Tier 4: Workspace Default
+    return {"visibility": "workspace"}, clean_content
+
+
+def is_chunk_authorized(chunk: Dict, user_context: Dict, scope: str = "workspace") -> bool:
+    """
+    Enforces RBAC security boundaries and active search scope at retrieval time.
+    """
+    user_id = user_context.get("user_id")
+    role = str(user_context.get("role") or "member").lower()
+    user_dept_id = user_context.get("department_id")
+    user_dept_name = str(user_context.get("department_name") or "").strip().lower()
+    user_email = str(user_context.get("email") or "").strip().lower()
+    is_admin_or_mgmt = role in ("admin", "management", "super_admin")
+
+    vis = str(chunk.get("visibility") or "workspace").lower()
+    doc_dept = str(chunk.get("department") or "").strip().lower()
+    doc_dept_id = chunk.get("department_id")
+    doc_uploader_id = chunk.get("uploader_id")
+    doc_owner_email = str(chunk.get("owner_email") or "").strip().lower()
+
+    # 1. Private check: Must be the owner/uploader
+    if vis == "private":
+        is_owner = False
+        if doc_uploader_id is not None and user_id is not None and doc_uploader_id == user_id:
+            is_owner = True
+        elif doc_owner_email and user_email and doc_owner_email == user_email:
+            is_owner = True
+        if not is_owner:
+            return False
+
+    # 2. Management check: Must have admin or management role
+    if vis == "management":
+        if not is_admin_or_mgmt:
+            return False
+
+    # 3. Department check: Must match department or be admin/management
+    if vis == "department":
+        if not is_admin_or_mgmt:
+            dept_matches = False
+            if doc_dept_id is not None and user_dept_id is not None and doc_dept_id == user_dept_id:
+                dept_matches = True
+            elif doc_dept and user_dept_name and doc_dept == user_dept_name:
+                dept_matches = True
+            if not dept_matches:
+                return False
+
+    # 4. Active Scope Filter ("scope")
+    if scope == "department":
+        dept_matches = False
+        if doc_dept_id is not None and user_dept_id is not None and doc_dept_id == user_dept_id:
+            dept_matches = True
+        elif doc_dept and user_dept_name and doc_dept == user_dept_name:
+            dept_matches = True
+        elif is_admin_or_mgmt and (doc_dept_id is not None or doc_dept):
+            dept_matches = True
+        if not (vis == "department" and dept_matches):
+            return False
+
+    elif scope == "private":
+        if vis != "private":
+            return False
+
+    return True
 
 
 class LocalVectorStore:
@@ -57,7 +259,7 @@ class LocalVectorStore:
         self.docs.extend(docs)
         self._save()
 
-    def search(self, query_emb: np.ndarray, k: int = 5, min_sim: float = 0.25) -> List[Dict]:
+    def search(self, query_emb: np.ndarray, k: int = 5, min_sim: float = 0.20, user_context: Optional[Dict] = None, scope: str = "workspace") -> List[Dict]:
         if not self.docs or self.vectors.shape[0] == 0:
             return []
         q_norm = _normalize(query_emb.reshape(1, -1).astype(np.float32))[0]
@@ -70,6 +272,12 @@ class LocalVectorStore:
                 break
             hit = dict(self.docs[idx])
             hit["similarity"] = sim
+
+            # Enforce RBAC filtering if user_context is provided
+            if user_context is not None:
+                if not is_chunk_authorized(hit, user_context, scope):
+                    continue
+
             hits.append(hit)
             if len(hits) >= k:
                 break
@@ -96,8 +304,8 @@ class BYOCRAGEngine:
     def embed(self, texts: List[str]) -> np.ndarray:
         if self._embedder:
             return np.asarray(self._embedder.encode(texts), dtype=np.float32)
-        
-        # Deterministic 256-dim embedding fallback for tests / standalone mode
+
+        # Deterministic 256-dim embedding fallback for standalone mode / tests
         embs = []
         for text in texts:
             vec = np.zeros(256, dtype=np.float32)
@@ -111,22 +319,33 @@ class BYOCRAGEngine:
         return np.array(embs, dtype=np.float32)
 
     def scan_and_index_docs(self) -> int:
-        """Indexes all markdown and text files in docs_dir."""
+        """
+        Indexes all enterprise documents in docs_dir using 4-tier Hybrid Classification:
+        Frontmatter -> manifest.json -> Subfolders -> Workspace Default.
+        """
         if not os.path.exists(self.docs_dir):
             os.makedirs(self.docs_dir, exist_ok=True)
             return len(self.vector_store.docs)
 
+        manifest = load_manifest(self.docs_dir)
         new_chunks = []
+
         for root, _, files in os.walk(self.docs_dir):
             for file in files:
-                if file.lower().endswith((".md", ".txt", ".json", ".csv")):
+                # Skip manifest itself and hidden files
+                if file.lower() == "manifest.json" or file.startswith("."):
+                    continue
+
+                if file.lower().endswith((".md", ".txt", ".json", ".csv", ".pdf", ".docx", ".xlsx")):
                     path = os.path.join(root, file)
                     rel_path = os.path.relpath(path, self.docs_dir)
                     try:
                         with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                            content = f.read()
-                        
-                        # Chunk per 300 words
+                            raw_content = f.read()
+
+                        # Resolve hybrid metadata & clean content
+                        meta, content = resolve_hybrid_metadata(rel_path, raw_content, manifest)
+
                         words = content.split()
                         chunk_size = 250
                         for i in range(0, max(1, len(words)), chunk_size):
@@ -137,6 +356,11 @@ class BYOCRAGEngine:
                                 "source": rel_path,
                                 "loc": f"Section {i // chunk_size + 1}",
                                 "text": chunk_text,
+                                "visibility": str(meta.get("visibility") or "workspace").lower(),
+                                "department": meta.get("department"),
+                                "department_id": meta.get("department_id"),
+                                "uploader_id": meta.get("uploader_id"),
+                                "owner_email": str(meta.get("owner_email") or "").lower() or None,
                             })
                     except Exception as e:
                         log.warning(f"[BYOC.INGEST] Failed to read {rel_path}: {e}")
@@ -144,9 +368,9 @@ class BYOCRAGEngine:
         if new_chunks:
             texts = [c["text"] for c in new_chunks]
             embs = self.embed(texts)
-            self.vector_store = LocalVectorStore(self.data_dir) # fresh reload
+            self.vector_store = LocalVectorStore(self.data_dir)
             self.vector_store.add(new_chunks, embs)
-            log.info(f"[BYOC.INGEST] Indexed {len(new_chunks)} chunks from {self.docs_dir}")
+            log.info(f"[BYOC.INGEST] Indexed {len(new_chunks)} chunks from {self.docs_dir} with hybrid classification.")
 
         return len(self.vector_store.docs)
 
@@ -160,12 +384,20 @@ class BYOCRAGEngine:
         model_name: str = "claude-3-5-sonnet-20241022",
     ) -> AsyncGenerator[Tuple[str, str, Dict], None]:
         """
-        Yields (event_type, payload_content, stats_or_sources)
-        event_types: 'token', 'done', 'error'
+        Executes query against the local vector store with strict RBAC enforcement.
+        Yields (event_type, payload_content, stats_or_sources).
         """
         start_time = time.time()
         q_emb = self.embed([question])[0]
-        hits = self.vector_store.search(q_emb, k=5)
+
+        # Search with RBAC authorization filtering
+        hits = self.vector_store.search(
+            q_emb,
+            k=5,
+            min_sim=0.20,
+            user_context=user_context,
+            scope=scope,
+        )
 
         sources = [
             {
@@ -174,18 +406,20 @@ class BYOCRAGEngine:
                 "loc": h.get("loc", ""),
                 "snippet": h.get("text", "")[:200],
                 "similarity": round(float(h.get("similarity", 0.0)), 3),
+                "visibility": h.get("visibility", "workspace"),
+                "department": h.get("department"),
             }
             for idx, h in enumerate(hits)
         ]
 
         if not hits:
             not_found_msg = (
-                "I don't have anything about that in your private VPC knowledge base yet. "
-                "Try placing documents into your customer runner docs directory."
+                f"I couldn't find any relevant information in your permitted documents for search scope '{scope}'. "
+                "Ensure your documents are placed in the runner's docs directory and assigned appropriate permissions."
             )
             for word in not_found_msg.split(" "):
                 yield ("token", word + " ", {})
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.015)
             latency_ms = int((time.time() - start_time) * 1000)
             yield ("done", "", {"sources": [], "stats": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "latency_ms": latency_ms}})
             return
@@ -253,3 +487,4 @@ Answer concisely with numbered citation brackets e.g. [1] referencing the source
                 },
             },
         )
+
