@@ -316,7 +316,7 @@ def extract_segments(filename: str, raw: bytes) -> list[dict]:
         print(f"[RAG.SEGMENTS] DOCX extracted {len(res)} heading segments.")
         return res
 
-    text = raw.decode("utf-8", errors="ignore")
+    text = raw.decode("utf-8", errors="ignore").replace("\x00", "")
     if name.endswith((".md", ".markdown")):
         res = _split_markdown(text)
         print(f"[RAG.SEGMENTS] Markdown split into {len(res)} heading segments.")
@@ -609,9 +609,9 @@ def index_document(
                 db_chunk = DocumentChunk(
                     doc_id=doc_id,
                     workspace_id=workspace_id,
-                    text=chunk_info["child_text"],
-                    parent_text=chunk_info["parent_text"],
-                    loc=chunk_info["loc"],
+                    text=chunk_info["child_text"].replace("\x00", ""),
+                    parent_text=chunk_info["parent_text"].replace("\x00", ""),
+                    loc=chunk_info["loc"].replace("\x00", ""),
                     embedding=embeddings[i].tolist()  # pgvector expects python list of floats
                 )
                 session.add(db_chunk)

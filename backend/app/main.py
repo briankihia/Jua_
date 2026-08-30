@@ -78,6 +78,18 @@ import logging
 log = logging.getLogger(__name__)
 from fastapi import Request
 
+
+def sanitize_null_bytes(val):
+    """Recursively strip NUL (0x00) characters from strings, dicts, and lists to prevent PostgreSQL insertion errors."""
+    if isinstance(val, str):
+        return val.replace("\x00", "")
+    if isinstance(val, list):
+        return [sanitize_null_bytes(item) for item in val]
+    if isinstance(val, dict):
+        return {sanitize_null_bytes(k): sanitize_null_bytes(v) for k, v in val.items()}
+    return val
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -726,11 +738,11 @@ async def ingest(
         doc = Document(
             workspace_id=user.workspace_id,
             uploader_id=user.id,
-            source=safe_filename,
+            source=sanitize_null_bytes(safe_filename),
             visibility=visibility,
             is_personal=is_personal,
-            participants=participants,
-            content=full_text,
+            participants=sanitize_null_bytes(participants),
+            content=sanitize_null_bytes(full_text),
             content_hash=doc_hash,
             department_id=department_id,
         )
@@ -808,7 +820,7 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
                 "department_id": user.department_id,
                 "department_name": dept.name if dept else None,
             }
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
 
             async for event in tunnel_manager.dispatch_query_stream(
                 workspace_id=ws.id,
@@ -825,14 +837,15 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
                 elif event.get("type") == "error":
                     raise HTTPException(502, f"BYOC Agent error: {event.get('message')}")
 
-            full_answer = "".join(collected)
+            full_answer = sanitize_null_bytes("".join(collected))
+            clean_sources = sanitize_null_bytes(sources)
             s.add(
                 ChatMessage(
                     workspace_id=ws.id,
                     user_id=user.id,
                     role="assistant",
                     content=full_answer,
-                    sources=json.dumps(sources),
+                    sources=json.dumps(clean_sources),
                     is_private=req.is_private,
                     thread_id=thread_id,
                 )
@@ -841,7 +854,7 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
                 Usage(
                     workspace_id=ws.id,
                     user_id=user.id,
-                    question=req.question,
+                    question=sanitize_null_bytes(req.question),
                     input_tokens=stats.get("input_tokens", 0),
                     output_tokens=stats.get("output_tokens", 0),
                     cost_usd=stats.get("cost_usd", 0.0),
@@ -912,8 +925,8 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
                     f"\n\n👥 {who} has/have also researched a similar topic. "
                     f"You might want to collaborate with them!"
                 )
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg, thread_id=thread_id))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=sanitize_null_bytes(msg), thread_id=thread_id))
             s.commit()
             remaining = max(0, ws.monthly_query_limit - used)
             return QueryResponse(answer=msg, sources=[], credits_remaining=remaining, thread_id=thread_id)
@@ -941,7 +954,7 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
         s.add(Usage(
             workspace_id=ws.id,
             user_id=user.id,
-            question=req.question,
+            question=sanitize_null_bytes(req.question),
             input_tokens=llm_stats.input_tokens,
             output_tokens=llm_stats.output_tokens,
             cost_usd=llm_stats.cost_usd,
@@ -967,20 +980,22 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
                 sources.append(
                     Source(
                         n=num,
-                        source=src_name,
-                        loc=loc,
-                        snippet=h["text"][:200],
+                        source=sanitize_null_bytes(src_name),
+                        loc=sanitize_null_bytes(loc),
+                        snippet=sanitize_null_bytes(h["text"])[:200],
                         similarity=round(h.get("similarity", 0.0), 3),
                     )
                 )
-        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+        clean_answer_text = sanitize_null_bytes(answer_text)
+        clean_sources_json = json.dumps(sanitize_null_bytes([sc.model_dump() for sc in sources]))
+        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
         s.add(
             ChatMessage(
                 workspace_id=ws.id,
                 user_id=user.id,
                 role="assistant",
-                content=answer_text,
-                sources=json.dumps([sc.model_dump() for sc in sources]),
+                content=clean_answer_text,
+                sources=clean_sources_json,
                 thread_id=thread_id,
             )
         )
@@ -988,7 +1003,7 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
         # Store in semantic cache for future near-duplicate questions
         scache.set_cached_answer(
             get_cache(), ws.id, req.question, q_emb,
-            answer=answer_text,
+            answer=clean_answer_text,
             sources=[sc.model_dump() for sc in sources],
         )
         return QueryResponse(
@@ -1044,7 +1059,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                         "department_id": user.department_id,
                         "department_name": dept.name if dept else None,
                     }
-                    s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+                    s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
                     s.commit()
 
                     async for event in tunnel_manager.dispatch_query_stream(
@@ -1064,14 +1079,15 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                             yield sse({"type": "error", "message": event.get("message", "Error from BYOC Agent")})
                             return
 
-                    full_answer = "".join(collected)
+                    full_answer = sanitize_null_bytes("".join(collected))
+                    clean_sources = sanitize_null_bytes(sources)
                     s.add(
                         ChatMessage(
                             workspace_id=ws.id,
                             user_id=user.id,
                             role="assistant",
                             content=full_answer,
-                            sources=json.dumps(sources),
+                            sources=json.dumps(clean_sources),
                             thread_id=thread_id,
                         )
                     )
@@ -1079,7 +1095,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                         Usage(
                             workspace_id=ws.id,
                             user_id=user.id,
-                            question=req.question,
+                            question=sanitize_null_bytes(req.question),
                             input_tokens=stats.get("input_tokens", 0),
                             output_tokens=stats.get("output_tokens", 0),
                             cost_usd=stats.get("cost_usd", 0.0),
@@ -1093,7 +1109,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                     remaining = max(0, ws.monthly_query_limit - used)
                     yield sse({
                         "type": "done",
-                        "sources": sources,
+                        "sources": clean_sources,
                         "credits_remaining": remaining,
                         "thread_id": thread_id,
                     })
@@ -1114,7 +1130,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
             ]
             top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
 
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=req.question, is_private=req.is_private, thread_id=thread_id))
+            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
 
             # Guardrail: nothing relevant -> don't charge.
             if not public_hits and not top_personal:
@@ -1130,7 +1146,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                         f"You might want to collaborate with them!"
                     )
                 yield sse({"type": "token", "text": msg})
-                s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=msg, thread_id=thread_id))
+                s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=sanitize_null_bytes(msg), thread_id=thread_id))
                 s.commit()
                 remaining = max(0, ws.monthly_query_limit - used)
                 yield sse({"type": "done", "sources": [], "credits_remaining": remaining, "thread_id": thread_id})
@@ -1181,7 +1197,7 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
             s.add(Usage(
                 workspace_id=ws.id,
                 user_id=user.id,
-                question=req.question,
+                question=sanitize_null_bytes(req.question),
                 input_tokens=llm_stats.input_tokens,
                 output_tokens=llm_stats.output_tokens,
                 cost_usd=llm_stats.cost_usd,
@@ -1207,17 +1223,19 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
                     sources.append(
                         Source(
                             n=num,
-                            source=src_name,
-                            loc=loc,
-                            snippet=h["text"][:200],
+                            source=sanitize_null_bytes(src_name),
+                            loc=sanitize_null_bytes(loc),
+                            snippet=sanitize_null_bytes(h["text"])[:200],
                             similarity=round(h.get("similarity", 0.0), 3),
                         )
                     )
+            clean_stream_answer = sanitize_null_bytes("".join(collected))
+            clean_stream_sources_json = json.dumps(sanitize_null_bytes([sc.model_dump() for sc in sources]))
             s.add(
                 ChatMessage(
                     workspace_id=ws.id, user_id=user.id, role="assistant",
-                    content="".join(collected),
-                    sources=json.dumps([sc.model_dump() for sc in sources]),
+                    content=clean_stream_answer,
+                    sources=clean_stream_sources_json,
                     thread_id=thread_id,
                 )
             )
