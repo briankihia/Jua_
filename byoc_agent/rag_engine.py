@@ -248,6 +248,31 @@ class LocalVectorStore:
         except Exception as e:
             log.error(f"[BYOC.VEC] Failed to save vector store: {e}")
 
+    def reset(self):
+        """Clears in-memory and on-disk vector store data."""
+        self.docs = []
+        self.vectors = np.zeros((0, 256), dtype=np.float32)
+        if os.path.exists(self.doc_file):
+            try:
+                os.remove(self.doc_file)
+            except Exception:
+                pass
+        if os.path.exists(self.vec_file):
+            try:
+                os.remove(self.vec_file)
+            except Exception:
+                pass
+
+    def set(self, docs: List[Dict], embeddings: np.ndarray):
+        """Replaces the vector store with new documents and saves to disk."""
+        if not docs:
+            self.reset()
+            return
+        emb_norm = _normalize(embeddings.astype(np.float32))
+        self.vectors = emb_norm
+        self.docs = list(docs)
+        self._save()
+
     def add(self, docs: List[Dict], embeddings: np.ndarray):
         if not docs:
             return
@@ -282,6 +307,47 @@ class LocalVectorStore:
             if len(hits) >= k:
                 break
         return hits
+
+
+def extract_file_content(path: str) -> str:
+    """Extracts human-readable text from PDF, DOCX, Markdown, and text-based files."""
+    ext = os.path.splitext(path)[1].lower()
+
+    if ext == ".pdf":
+        try:
+            import pypdf
+            reader = pypdf.PdfReader(path)
+            pages = [page.extract_text() or "" for page in reader.pages]
+            return "\n\n".join(p for p in pages if p.strip()).replace("\x00", "")
+        except Exception as e:
+            log.warning(f"[BYOC.PDF] Could not extract PDF text from {path}: {e}")
+            return ""
+
+    if ext == ".docx":
+        try:
+            import docx
+            doc = docx.Document(path)
+            paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+            return "\n\n".join(paragraphs).replace("\x00", "")
+        except Exception:
+            try:
+                import zipfile
+                import xml.etree.ElementTree as ET
+                with zipfile.ZipFile(path) as z:
+                    xml_content = z.read("word/document.xml")
+                    tree = ET.fromstring(xml_content)
+                    texts = [node.text for node in tree.iter() if node.text]
+                    return " ".join(texts).replace("\x00", "")
+            except Exception as e:
+                log.warning(f"[BYOC.DOCX] Could not extract DOCX from {path}: {e}")
+                return ""
+
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read().replace("\x00", "")
+    except Exception as e:
+        log.warning(f"[BYOC.INGEST] Failed to read text file {path}: {e}")
+        return ""
 
 
 class BYOCRAGEngine:
@@ -336,12 +402,13 @@ class BYOCRAGEngine:
                 if file.lower() == "manifest.json" or file.startswith("."):
                     continue
 
-                if file.lower().endswith((".md", ".txt", ".json", ".csv", ".pdf", ".docx", ".xlsx")):
+                if file.lower().endswith((".md", ".txt", ".json", ".csv", ".pdf", ".docx", ".xlsx", ".log")):
                     path = os.path.join(root, file)
                     rel_path = os.path.relpath(path, self.docs_dir)
                     try:
-                        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                            raw_content = f.read().replace("\x00", "")
+                        raw_content = extract_file_content(path)
+                        if not raw_content.strip():
+                            continue
 
                         # Resolve hybrid metadata & clean content
                         meta, content = resolve_hybrid_metadata(rel_path, raw_content, manifest)
@@ -368,9 +435,10 @@ class BYOCRAGEngine:
         if new_chunks:
             texts = [c["text"] for c in new_chunks]
             embs = self.embed(texts)
-            self.vector_store = LocalVectorStore(self.data_dir)
-            self.vector_store.add(new_chunks, embs)
-            log.info(f"[BYOC.INGEST] Indexed {len(new_chunks)} chunks from {self.docs_dir} with hybrid classification.")
+            self.vector_store.set(new_chunks, embs)
+            log.info(f"[BYOC.INGEST] Clean indexed {len(new_chunks)} chunks from {self.docs_dir} with hybrid classification.")
+        else:
+            self.vector_store.reset()
 
         return len(self.vector_store.docs)
 
