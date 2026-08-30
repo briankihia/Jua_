@@ -56,7 +56,7 @@ class KuzanaBYOCAgent:
                     "total_docs": total_docs,
                     "capabilities": {
                         "llm_provider": config.llm_provider,
-                        "llm_model": config.llm_model,
+                        "llm_model": config.effective_model,
                         "storage": "local_vector_store",
                     },
                 }
@@ -91,8 +91,9 @@ class KuzanaBYOCAgent:
                     user_context=user_ctx,
                     scope=scope,
                     llm_provider=config.llm_provider,
-                    api_key=config.anthropic_api_key or config.openai_api_key,
-                    model_name=config.llm_model,
+                    api_key=config.effective_api_key,
+                    model_name=config.effective_model,
+                    base_url=config.llm_base_url,
                 ):
                     if event_type == "token":
                         await websocket.send(json.dumps({
