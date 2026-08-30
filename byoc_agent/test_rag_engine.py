@@ -176,6 +176,42 @@ def test_end_to_end_indexing_and_query_stream():
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
+def test_null_byte_sanitization():
+    tmp_dir = tempfile.mkdtemp()
+    docs_dir = os.path.join(tmp_dir, 'docs')
+    data_dir = os.path.join(tmp_dir, 'data')
+    os.makedirs(docs_dir, exist_ok=True)
+    os.makedirs(data_dir, exist_ok=True)
+
+    try:
+        # Write a document containing NUL (0x00) characters
+        with open(os.path.join(docs_dir, 'corrupt_doc.txt'), 'w', encoding='utf-8') as f:
+            f.write('Corrupted\x00 null byte document\x00 content for testing.')
+
+        engine = BYOCRAGEngine(data_dir=data_dir, docs_dir=docs_dir)
+        total_indexed = engine.scan_and_index_docs()
+        assert total_indexed == 1
+
+        for doc in engine.vector_store.docs:
+            assert '\x00' not in doc['text']
+
+        async def run_query():
+            ctx = {'user_id': 1, 'name': 'Tester', 'role': 'member', 'email': 'test@acme.com'}
+            async for ev_type, content, extra in engine.query_stream('Corrupted document', user_context=ctx):
+                if ev_type == 'token':
+                    assert '\x00' not in content
+                elif ev_type == 'done':
+                    sources = extra.get('sources', [])
+                    for s in sources:
+                        assert '\x00' not in s['snippet']
+                        assert '\x00' not in s['source']
+                        assert '\x00' not in s['loc']
+
+        asyncio.run(run_query())
+
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
 if __name__ == '__main__':
     test_frontmatter_parsing()
     test_manifest_rules()
@@ -183,4 +219,5 @@ if __name__ == '__main__':
     test_hybrid_hierarchy()
     test_rbac_authorization()
     test_end_to_end_indexing_and_query_stream()
+    test_null_byte_sanitization()
     print('All tests completed successfully!')

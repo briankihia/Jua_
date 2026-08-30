@@ -341,7 +341,7 @@ class BYOCRAGEngine:
                     rel_path = os.path.relpath(path, self.docs_dir)
                     try:
                         with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                            raw_content = f.read()
+                            raw_content = f.read().replace("\x00", "")
 
                         # Resolve hybrid metadata & clean content
                         meta, content = resolve_hybrid_metadata(rel_path, raw_content, manifest)
@@ -402,9 +402,9 @@ class BYOCRAGEngine:
         sources = [
             {
                 "n": idx + 1,
-                "source": h.get("source", "Private Document"),
-                "loc": h.get("loc", ""),
-                "snippet": h.get("text", "")[:200],
+                "source": str(h.get("source", "Private Document")).replace("\x00", ""),
+                "loc": str(h.get("loc", "")).replace("\x00", ""),
+                "snippet": str(h.get("text", "")).replace("\x00", "")[:200],
                 "similarity": round(float(h.get("similarity", 0.0)), 3),
                 "visibility": h.get("visibility", "workspace"),
                 "department": h.get("department"),
