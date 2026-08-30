@@ -447,9 +447,10 @@ class BYOCRAGEngine:
         question: str,
         user_context: dict,
         scope: str = "workspace",
-        llm_provider: str = "anthropic",
+        llm_provider: str = "mistral",
         api_key: str = "",
-        model_name: str = "claude-3-5-sonnet-20241022",
+        model_name: str = "",
+        base_url: str = "",
     ) -> AsyncGenerator[Tuple[str, str, Dict], None]:
         """
         Executes query against the local vector store with strict RBAC enforcement.
@@ -511,12 +512,97 @@ Answer concisely with numbered citation brackets e.g. [1] referencing the source
         output_tokens = 0
 
         # LLM streaming execution
-        if llm_provider == "anthropic" and api_key:
+        provider = (llm_provider or "mistral").lower()
+        if provider == "mistral" and api_key:
+            try:
+                import httpx
+                headers = {
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                }
+                payload = {
+                    "model": model_name or "mistral-small-latest",
+                    "messages": [{"role": "user", "content": prompt}],
+                    "stream": True,
+                }
+                endpoint = base_url.rstrip("/") + "/chat/completions" if base_url else "https://api.mistral.ai/v1/chat/completions"
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    async with client.stream("POST", endpoint, headers=headers, json=payload) as response:
+                        if response.status_code != 200:
+                            err_body = await response.aread()
+                            log.error(f"[BYOC.LLM] Mistral API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
+                            yield ("error", f"Mistral API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}", {})
+                            return
+                        async for line in response.aiter_lines():
+                            line = line.strip()
+                            if not line or not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                                delta = chunk.get("choices", [{}])[0].get("delta", {})
+                                text_token = delta.get("content", "")
+                                if text_token:
+                                    output_tokens += len(text_token.split())
+                                    yield ("token", text_token, {})
+                            except Exception:
+                                continue
+            except Exception as e:
+                log.error(f"[BYOC.LLM] Mistral streaming failed: {e}")
+                yield ("error", f"Private LLM call failed: {str(e)}", {})
+                return
+
+        elif provider in ("openai", "ollama", "groq") and (api_key or provider == "ollama"):
+            try:
+                import httpx
+                headers = {
+                    "Content-Type": "application/json",
+                }
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                payload = {
+                    "model": model_name or ("llama3" if provider == "ollama" else "gpt-4o-mini"),
+                    "messages": [{"role": "user", "content": prompt}],
+                    "stream": True,
+                }
+                default_url = "http://localhost:11434/v1/chat/completions" if provider == "ollama" else "https://api.openai.com/v1/chat/completions"
+                endpoint = base_url.rstrip("/") + "/chat/completions" if base_url else default_url
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    async with client.stream("POST", endpoint, headers=headers, json=payload) as response:
+                        if response.status_code != 200:
+                            err_body = await response.aread()
+                            log.error(f"[BYOC.LLM] {provider} API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
+                            yield ("error", f"{provider} API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}", {})
+                            return
+                        async for line in response.aiter_lines():
+                            line = line.strip()
+                            if not line or not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                                delta = chunk.get("choices", [{}])[0].get("delta", {})
+                                text_token = delta.get("content", "")
+                                if text_token:
+                                    output_tokens += len(text_token.split())
+                                    yield ("token", text_token, {})
+                            except Exception:
+                                continue
+            except Exception as e:
+                log.error(f"[BYOC.LLM] {provider} streaming failed: {e}")
+                yield ("error", f"Private LLM call failed: {str(e)}", {})
+                return
+
+        elif provider == "anthropic" and api_key:
             try:
                 import anthropic
                 client = anthropic.Anthropic(api_key=api_key)
                 with client.messages.stream(
-                    model=model_name,
+                    model=model_name or "claude-3-5-sonnet-20241022",
                     max_tokens=1024,
                     messages=[{"role": "user", "content": prompt}],
                 ) as stream:
