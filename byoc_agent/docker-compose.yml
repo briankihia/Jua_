@@ -11,9 +11,11 @@ services:
     environment:
       - KUZANA_CONTROL_PLANE_URL=${KUZANA_CONTROL_PLANE_URL:-https://api.kuzana.io}
       - KUZANA_TENANT_TOKEN=${KUZANA_TENANT_TOKEN}
-      - LLM_PROVIDER=${LLM_PROVIDER:-anthropic}
+      - LLM_PROVIDER=${LLM_PROVIDER:-mistral}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - LLM_MODEL=${LLM_MODEL}
       - HEARTBEAT_INTERVAL_SECONDS=15
     volumes:
       - ./private_docs:/app/private_docs
