@@ -212,6 +212,32 @@ def test_null_byte_sanitization():
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
+def test_extract_file_content_pdf():
+    tmp_dir = tempfile.mkdtemp()
+    try:
+        from byoc_agent.rag_engine import extract_file_content
+        # Test text file
+        txt_path = os.path.join(tmp_dir, 'sample.txt')
+        with open(txt_path, 'w', encoding='utf-8') as f:
+            f.write('Sample plain text content')
+        assert extract_file_content(txt_path) == 'Sample plain text content'
+
+        # Test PDF extraction using pypdf writer
+        try:
+            import pypdf
+            from pypdf import PdfWriter
+            writer = PdfWriter()
+            writer.add_blank_page(width=72, height=72)
+            pdf_path = os.path.join(tmp_dir, 'sample.pdf')
+            with open(pdf_path, 'wb') as f:
+                writer.write(f)
+            extracted = extract_file_content(pdf_path)
+            assert isinstance(extracted, str)
+        except ImportError:
+            pass
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
 if __name__ == '__main__':
     test_frontmatter_parsing()
     test_manifest_rules()
@@ -220,4 +246,5 @@ if __name__ == '__main__':
     test_rbac_authorization()
     test_end_to_end_indexing_and_query_stream()
     test_null_byte_sanitization()
+    test_extract_file_content_pdf()
     print('All tests completed successfully!')
