@@ -284,6 +284,47 @@ class LocalVectorStore:
         return hits
 
 
+def extract_file_content(path: str) -> str:
+    """Extracts human-readable text from PDF, DOCX, Markdown, and text-based files."""
+    ext = os.path.splitext(path)[1].lower()
+
+    if ext == ".pdf":
+        try:
+            import pypdf
+            reader = pypdf.PdfReader(path)
+            pages = [page.extract_text() or "" for page in reader.pages]
+            return "\n\n".join(p for p in pages if p.strip()).replace("\x00", "")
+        except Exception as e:
+            log.warning(f"[BYOC.PDF] Could not extract PDF text from {path}: {e}")
+            return ""
+
+    if ext == ".docx":
+        try:
+            import docx
+            doc = docx.Document(path)
+            paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+            return "\n\n".join(paragraphs).replace("\x00", "")
+        except Exception:
+            try:
+                import zipfile
+                import xml.etree.ElementTree as ET
+                with zipfile.ZipFile(path) as z:
+                    xml_content = z.read("word/document.xml")
+                    tree = ET.fromstring(xml_content)
+                    texts = [node.text for node in tree.iter() if node.text]
+                    return " ".join(texts).replace("\x00", "")
+            except Exception as e:
+                log.warning(f"[BYOC.DOCX] Could not extract DOCX from {path}: {e}")
+                return ""
+
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read().replace("\x00", "")
+    except Exception as e:
+        log.warning(f"[BYOC.INGEST] Failed to read text file {path}: {e}")
+        return ""
+
+
 class BYOCRAGEngine:
     def __init__(self, data_dir: str = "./data", docs_dir: str = "./private_docs"):
         self.data_dir = data_dir
@@ -336,12 +377,13 @@ class BYOCRAGEngine:
                 if file.lower() == "manifest.json" or file.startswith("."):
                     continue
 
-                if file.lower().endswith((".md", ".txt", ".json", ".csv", ".pdf", ".docx", ".xlsx")):
+                if file.lower().endswith((".md", ".txt", ".json", ".csv", ".pdf", ".docx", ".xlsx", ".log")):
                     path = os.path.join(root, file)
                     rel_path = os.path.relpath(path, self.docs_dir)
                     try:
-                        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                            raw_content = f.read().replace("\x00", "")
+                        raw_content = extract_file_content(path)
+                        if not raw_content.strip():
+                            continue
 
                         # Resolve hybrid metadata & clean content
                         meta, content = resolve_hybrid_metadata(rel_path, raw_content, manifest)
