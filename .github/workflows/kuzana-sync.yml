@@ -28,5 +28,5 @@ jobs:
         run: |
           python backend/kuzana-sync.py \
             --vault "./" \
-            --url "https://kuzana-2.onrender.com" \
-            --token "kz_sync_dev_token"
+            --url "${{ secrets.KUZANA_URL || 'https://kuzana-2.onrender.com' }}" \
+            --token "${{ secrets.KUZANA_SYNC_TOKEN }}"

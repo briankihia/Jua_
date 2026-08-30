@@ -9,7 +9,7 @@ services:
     plan: starter # Starter plan is required to attach a persistent disk for SQLite/Chroma
     envVars:
       - key: DB_URL
-        value: postgresql://REDACTED_USER:REDACTED_PASSWORD@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
+        sync: false # Set securely in the Render dashboard (e.g. postgresql://user:pass@host:5432/dbname)
       - key: CHROMA_DIR
         value: /data/chroma_store
       - key: PYTHON_VERSION

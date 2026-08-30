@@ -70,10 +70,7 @@ def handle_check_credits(arguments):
     log("Checking workspace credits...")
     res = make_request("/me", method="GET")
     if "error" in res:
-        res_me = make_request("/auth/login", {"email": "ceez@kuzana.co", "password": "demo1234"})
-        if "error" in res_me:
-            return {"content": [{"type": "text", "text": f"API Error: {res_me['error']}"}], "isError": True}
-        res = res_me
+        return {"content": [{"type": "text", "text": f"API Error: {res['error']}"}], "isError": True}
         
     credits = res.get("credits_remaining", 0)
     return {"content": [{"type": "text", "text": f"Remaining Credits: {credits}"}]}

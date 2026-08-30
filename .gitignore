@@ -3,28 +3,61 @@ __pycache__/
 **/__pycache__/
 *.py[cod]
 *$py.class
+*.so
+.Python
 backend/.venv/
 .venv/
 venv/
 ENV/
 env/
-backend/*.db
-backend/chroma_store/
-backend/.env
-.env
 
-# Node
+# Databases & Vector Stores
+*.db
+*.sqlite
+*.sqlite3
+**/*.db
+**/*.sqlite
+chroma_store/
+**/chroma_store/
+
+# Environment variables & secrets
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!*.env.example
+!*.env.local.example
+!backend/.env.example
+!frontend/.env.local.example
+
+# Node & Frontend Build Artifacts
 node_modules/
 **/node_modules/
 frontend/node_modules/
 frontend/.next/
 .next/
 out/
-frontend/.env.local
-.env.local
+dist/
+**/dist/
+frontend/dist/
+build/
+
+# BYOC local data & private documents
+private_docs/
+**/private_docs/
+data/
+**/data/
+
+# Testing & Caches
+.pytest_cache/
+**/.pytest_cache/
+.coverage
+htmlcov/
 
 # IDEs and OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
