@@ -248,6 +248,31 @@ class LocalVectorStore:
         except Exception as e:
             log.error(f"[BYOC.VEC] Failed to save vector store: {e}")
 
+    def reset(self):
+        """Clears in-memory and on-disk vector store data."""
+        self.docs = []
+        self.vectors = np.zeros((0, 256), dtype=np.float32)
+        if os.path.exists(self.doc_file):
+            try:
+                os.remove(self.doc_file)
+            except Exception:
+                pass
+        if os.path.exists(self.vec_file):
+            try:
+                os.remove(self.vec_file)
+            except Exception:
+                pass
+
+    def set(self, docs: List[Dict], embeddings: np.ndarray):
+        """Replaces the vector store with new documents and saves to disk."""
+        if not docs:
+            self.reset()
+            return
+        emb_norm = _normalize(embeddings.astype(np.float32))
+        self.vectors = emb_norm
+        self.docs = list(docs)
+        self._save()
+
     def add(self, docs: List[Dict], embeddings: np.ndarray):
         if not docs:
             return
@@ -410,9 +435,10 @@ class BYOCRAGEngine:
         if new_chunks:
             texts = [c["text"] for c in new_chunks]
             embs = self.embed(texts)
-            self.vector_store = LocalVectorStore(self.data_dir)
-            self.vector_store.add(new_chunks, embs)
-            log.info(f"[BYOC.INGEST] Indexed {len(new_chunks)} chunks from {self.docs_dir} with hybrid classification.")
+            self.vector_store.set(new_chunks, embs)
+            log.info(f"[BYOC.INGEST] Clean indexed {len(new_chunks)} chunks from {self.docs_dir} with hybrid classification.")
+        else:
+            self.vector_store.reset()
 
         return len(self.vector_store.docs)
 
