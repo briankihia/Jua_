@@ -4,6 +4,7 @@ import json
 import secrets
 import urllib.request
 import urllib.parse
+import urllib.error
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
@@ -16,6 +17,7 @@ from .models import User, Document, Workspace, Department, MetaIntegrationConfig
 import app.rag as rag
 
 router = APIRouter(prefix="/api/v1/integrations/meta", tags=["Meta Integration"])
+
 
 
 def format_meta_lead_to_markdown(leadgen_id: str, form_id: str, ad_id: str, field_data: list, created_time: str = None) -> str:
@@ -86,6 +88,8 @@ async def handle_meta_webhook(
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload.")
 
+    print(f"[META WEBHOOK] Received webhook event for workspace_id={workspace_id}")
+
     with get_session() as session:
         ws = session.get(Workspace, workspace_id)
         if not ws:
@@ -105,6 +109,7 @@ async def handle_meta_webhook(
                 expected_sig = hmac.new(config.app_secret.encode(), raw_body, hashlib.sha256).hexdigest()
                 received_sig = signature.split("sha256=")[1]
                 if not hmac.compare_digest(expected_sig, received_sig):
+                    print(f"[META WEBHOOK ERROR] Signature mismatch for workspace_id={workspace_id}")
                     raise HTTPException(status_code=401, detail="Invalid X-Hub-Signature-256 header.")
 
         # Parse Meta entry array
@@ -141,12 +146,12 @@ async def handle_meta_webhook(
                     try:
                         url = f"https://graph.facebook.com/v19.0/{leadgen_id}?access_token={urllib.parse.quote(config.access_token)}"
                         req = urllib.request.Request(url)
-                        with urllib.request.urlopen(req, timeout=5) as resp:
+                        with urllib.request.urlopen(req, timeout=8) as resp:
                             graph_data = json.loads(resp.read().decode())
                             field_data = graph_data.get("field_data", [])
                             created_time = graph_data.get("created_time", created_time)
                     except Exception as e:
-                        print(f"[META WEBHOOK] Graph API fetch failed for leadgen_id={leadgen_id}: {e}")
+                        print(f"[META WEBHOOK WARNING] Graph API fetch failed for leadgen_id={leadgen_id}: {e}")
 
                 # If no graph data available, fallback to payload values or mock fields
                 if not field_data and "field_data" in value:
@@ -212,6 +217,7 @@ async def handle_meta_webhook(
                 session.add(log_entry)
                 session.commit()
 
+                print(f"[META WEBHOOK SUCCESS] Ingested and indexed lead leadgen_id={leadgen_id} doc_id={doc.id}")
                 synced_leads.append({"leadgen_id": leadgen_id, "doc_id": doc.id, "chunks": n_chunks})
 
         from app.main import resolve_all_workspace_links
@@ -307,13 +313,13 @@ def update_meta_config(
             config = MetaIntegrationConfig(workspace_id=user.workspace_id)
 
         if "ad_account_id" in payload:
-            config.ad_account_id = str(payload["ad_account_id"])
+            config.ad_account_id = str(payload["ad_account_id"]).strip()
         if "access_token" in payload:
-            config.access_token = str(payload["access_token"])
+            config.access_token = str(payload["access_token"]).strip()
         if "verify_token" in payload:
-            config.verify_token = str(payload["verify_token"])
+            config.verify_token = str(payload["verify_token"]).strip()
         if "app_secret" in payload:
-            config.app_secret = str(payload["app_secret"])
+            config.app_secret = str(payload["app_secret"]).strip()
         if "department_id" in payload:
             config.department_id = payload["department_id"]
         if "default_visibility" in payload:
@@ -330,49 +336,144 @@ def update_meta_config(
 
 @router.get("/insights")
 def get_meta_insights(user: User = Depends(current_user)):
-    """Fetch live ad campaign metrics (spend, impressions, clicks, CTR, CPL)."""
+    """Fetch live ad campaign metrics (spend, impressions, clicks, CTR, CPL, active campaigns)."""
     with get_session() as session:
         config = session.exec(
             select(MetaIntegrationConfig).where(MetaIntegrationConfig.workspace_id == user.workspace_id)
         ).first()
 
-        ad_account = config.ad_account_id if config and config.ad_account_id else "act_demo_12345"
+        if not config or not config.ad_account_id or not config.access_token:
+            return {
+                "ad_account_id": config.ad_account_id if config and config.ad_account_id else "",
+                "status": "unconfigured",
+                "spend": 0.0,
+                "impressions": 0,
+                "clicks": 0,
+                "ctr": 0.0,
+                "cpl": 0.0,
+                "active_campaigns": 0,
+                "leads_count": 0,
+                "error_message": None,
+            }
 
-        # Attempt to query Meta Graph Insights API if real access token exists
-        if config and config.access_token and config.ad_account_id:
-            try:
-                acc_clean = config.ad_account_id.replace("act_", "")
-                url = f"https://graph.facebook.com/v19.0/act_{acc_clean}/insights?fields=spend,impressions,clicks,cptr,cost_per_conversion&date_preset=this_month&access_token={urllib.parse.quote(config.access_token)}"
-                req = urllib.request.Request(url)
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    api_data = json.loads(resp.read().decode())
-                    if "data" in api_data and len(api_data["data"]) > 0:
-                        row = api_data["data"][0]
-                        spend = float(row.get("spend", 0))
-                        impressions = int(row.get("impressions", 0))
-                        clicks = int(row.get("clicks", 0))
+        ad_account = config.ad_account_id.strip()
+        acc_clean = ad_account.replace("act_", "")
+        token = config.access_token.strip()
+
+        spend = 0.0
+        impressions = 0
+        clicks = 0
+        ctr = 0.0
+        cpl = 0.0
+        leads_count = 0
+        active_campaigns = 0
+
+        # 1. Fetch Insights (Spend, Impressions, Clicks, Actions, Cost Per Action)
+        try:
+            fields = "spend,impressions,clicks,cpc,ctr,actions,cost_per_action_type"
+            insights_url = f"https://graph.facebook.com/v19.0/act_{acc_clean}/insights?fields={fields}&date_preset=this_month&access_token={urllib.parse.quote(token)}"
+            req = urllib.request.Request(insights_url)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                api_data = json.loads(resp.read().decode())
+                if "data" in api_data and len(api_data["data"]) > 0:
+                    row = api_data["data"][0]
+                    spend = float(row.get("spend", 0.0) or 0.0)
+                    impressions = int(row.get("impressions", 0) or 0)
+                    clicks = int(row.get("clicks", 0) or 0)
+
+                    if "ctr" in row and row["ctr"] is not None:
+                        try:
+                            ctr = float(row["ctr"])
+                        except Exception:
+                            ctr = (clicks / impressions * 100) if impressions > 0 else 0.0
+                    else:
                         ctr = (clicks / impressions * 100) if impressions > 0 else 0.0
-                        return {
-                            "ad_account_id": ad_account,
-                            "status": "connected",
-                            "spend": spend,
-                            "impressions": impressions,
-                            "clicks": clicks,
-                            "ctr": round(ctr, 2),
-                            "cpl": 28.50,
-                            "active_campaigns": 4
-                        }
-            except Exception as e:
-                print(f"[META INSIGHTS] Error querying Graph API: {e}")
 
-        # Default structured metrics preview
+                    # Extract lead counts from actions
+                    actions = row.get("actions", []) or []
+                    for action in actions:
+                        act_type = action.get("action_type", "")
+                        if act_type in ["lead", "leadgen.other", "onsite_conversion.lead_grouped", "contact_total"]:
+                            try:
+                                leads_count += int(float(action.get("value", 0)))
+                            except Exception:
+                                pass
+
+                    # Extract Cost Per Lead (CPL) from cost_per_action_type
+                    cpat = row.get("cost_per_action_type", []) or []
+                    cpl_found = False
+                    for cost_item in cpat:
+                        act_type = cost_item.get("action_type", "")
+                        if act_type in ["lead", "leadgen.other", "onsite_conversion.lead_grouped"]:
+                            try:
+                                cpl = float(cost_item.get("value", 0.0))
+                                cpl_found = True
+                                break
+                            except Exception:
+                                pass
+
+                    # Fallback CPL calculation: spend / leads_count
+                    if not cpl_found and leads_count > 0:
+                        cpl = spend / leads_count
+
+        except urllib.error.HTTPError as e:
+            err_msg = f"HTTP {e.code}: {e.reason}"
+            try:
+                err_body = json.loads(e.read().decode())
+                if "error" in err_body:
+                    err_msg = err_body["error"].get("message", err_msg)
+            except Exception:
+                pass
+            print(f"[META INSIGHTS ERROR] Graph API error: {err_msg}")
+            return {
+                "ad_account_id": ad_account,
+                "status": "error",
+                "spend": 0.0,
+                "impressions": 0,
+                "clicks": 0,
+                "ctr": 0.0,
+                "cpl": 0.0,
+                "active_campaigns": 0,
+                "leads_count": 0,
+                "error_message": err_msg,
+            }
+        except Exception as e:
+            print(f"[META INSIGHTS ERROR] Unexpected error: {e}")
+            return {
+                "ad_account_id": ad_account,
+                "status": "error",
+                "spend": 0.0,
+                "impressions": 0,
+                "clicks": 0,
+                "ctr": 0.0,
+                "cpl": 0.0,
+                "active_campaigns": 0,
+                "leads_count": 0,
+                "error_message": str(e),
+            }
+
+        # 2. Fetch Active Campaigns count
+        try:
+            camp_url = f"https://graph.facebook.com/v19.0/act_{acc_clean}/campaigns?effective_status=['ACTIVE']&summary=true&access_token={urllib.parse.quote(token)}"
+            camp_req = urllib.request.Request(camp_url)
+            with urllib.request.urlopen(camp_req, timeout=6) as camp_resp:
+                camp_data = json.loads(camp_resp.read().decode())
+                if "summary" in camp_data and "total_count" in camp_data["summary"]:
+                    active_campaigns = int(camp_data["summary"]["total_count"])
+                elif "data" in camp_data:
+                    active_campaigns = len(camp_data["data"])
+        except Exception as e:
+            print(f"[META INSIGHTS] Could not fetch campaign count: {e}")
+
         return {
             "ad_account_id": ad_account,
-            "status": "active_preview" if config and config.ad_account_id else "unconfigured",
-            "spend": 3450.00,
-            "impressions": 128400,
-            "clicks": 3140,
-            "ctr": 2.45,
-            "cpl": 29.50,
-            "active_campaigns": 3
+            "status": "connected",
+            "spend": round(spend, 2),
+            "impressions": impressions,
+            "clicks": clicks,
+            "ctr": round(ctr, 2),
+            "cpl": round(cpl, 2),
+            "active_campaigns": active_campaigns,
+            "leads_count": leads_count,
+            "error_message": None,
         }
