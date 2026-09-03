@@ -8,7 +8,6 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     plan: starter # Starter plan is required to attach a persistent disk for SQLite/Chroma
     envVars:
-      - key: DB_URL
         value: postgresql://postgres.woeskbdtnckhfdznaymz:Kihia.kiama1@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
       - key: CHROMA_DIR
         value: /data/chroma_store

@@ -72,6 +72,9 @@ def test_meta_lead_webhook_and_deduplication():
         ws = session.exec(select(Workspace)).first()
         ws_id = ws.id
 
+    import uuid
+    unique_lead_id = f"meta_lead_{uuid.uuid4().hex[:8]}"
+
     payload1 = {
         "object": "page",
         "entry": [
@@ -82,7 +85,7 @@ def test_meta_lead_webhook_and_deduplication():
                     {
                         "field": "leadgen",
                         "value": {
-                            "leadgen_id": "meta_lead_unique_777",
+                            "leadgen_id": unique_lead_id,
                             "form_id": "form_enterprise_ad",
                             "ad_id": "ad_carousel_99",
                             "created_time": "2026-07-24T14:00:00Z",
@@ -111,7 +114,7 @@ def test_meta_lead_webhook_and_deduplication():
         assert doc1 is not None
         assert "Jane Lead" in doc1.content
 
-        log1 = session.exec(select(MetaLeadLog).where(MetaLeadLog.leadgen_id == "meta_lead_unique_777")).first()
+        log1 = session.exec(select(MetaLeadLog).where(MetaLeadLog.leadgen_id == unique_lead_id)).first()
         assert log1 is not None
 
     # Second POST submission with same leadgen_id (Deduplication check)
@@ -120,10 +123,47 @@ def test_meta_lead_webhook_and_deduplication():
     data2 = res2.json()
     assert data2["synced_count"] == 0, "Deduplication failed: re-indexed duplicate leadgen_id"
 
-    print("ALL META BUSINESS WEBHOOK TESTS AND DEDUPLICATION ASSERTIONS PASSED!")
+def test_meta_insights_unconfigured_and_parsing():
+    init_db()
+    client = TestClient(app)
+
+    with get_session() as session:
+        ws = session.exec(select(Workspace)).first()
+        if not ws:
+            ws = Workspace(name="Test Meta Insights Workspace")
+            session.add(ws)
+            session.commit()
+            session.refresh(ws)
+
+        # Clear any existing config
+        cfg = session.exec(select(MetaIntegrationConfig).where(MetaIntegrationConfig.workspace_id == ws.id)).first()
+        if cfg:
+            session.delete(cfg)
+            session.commit()
+
+        # Ensure an admin user exists
+        user = session.exec(select(User).where(User.workspace_id == ws.id)).first()
+        if not user:
+            user = User(workspace_id=ws.id, email="admin@test.com", password_hash="dummy", role="admin")
+            session.add(user)
+            session.commit()
+            session.refresh(user)
+
+    from app.auth import create_token
+    token = create_token(user.id)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Unconfigured state test
+    res = client.get("/api/v1/integrations/meta/insights", headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "unconfigured"
+    assert data["spend"] == 0.0
+    assert data["impressions"] == 0
 
 
 if __name__ == "__main__":
     test_meta_lead_markdown_formatting()
     test_meta_webhook_challenge()
     test_meta_lead_webhook_and_deduplication()
+    test_meta_insights_unconfigured_and_parsing()

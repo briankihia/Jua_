@@ -3928,11 +3928,11 @@ function MetaIntegrationPanel({ me }: { me: Me }) {
       )}
 
       {/* Live Ad Metrics Overview */}
-      {insights && (
+      {insights && insights.status === "connected" && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1fr", gap: 12 }}>
           <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
             <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Ad Spend (This Month)</span>
-            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#10B981" }}>${insights.spend?.toLocaleString()}</div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#10B981" }}>${insights.spend?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
           </div>
           <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
             <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Impressions</span>
@@ -3944,15 +3944,30 @@ function MetaIntegrationPanel({ me }: { me: Me }) {
           </div>
           <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
             <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Avg. Cost / Lead (CPL)</span>
-            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#60A5FA" }}>${insights.cpl?.toFixed(2)}</div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: "#60A5FA" }}>${insights.cpl ? insights.cpl.toFixed(2) : "0.00"}</div>
           </div>
           <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "12px 14px", borderRadius: 8, border: "1px solid rgba(255, 255, 255, 0.08)" }}>
             <span style={{ fontSize: 11, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.5 }}>Active Campaigns</span>
-            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.active_campaigns}</div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{insights.active_campaigns ?? 0}</div>
           </div>
         </div>
       )}
 
+      {insights && insights.status === "error" && (
+        <div style={{ padding: "12px 16px", borderRadius: 8, background: "rgba(239, 68, 68, 0.12)", border: "1px solid rgba(239, 68, 68, 0.3)", fontSize: 13 }}>
+          <div style={{ fontWeight: 600, color: "#EF4444", marginBottom: 4 }}>⚠️ Meta Marketing API Connection Error:</div>
+          <div style={{ opacity: 0.9, fontFamily: "monospace", fontSize: 12 }}>{insights.error_message}</div>
+          <div style={{ marginTop: 6, fontSize: 12, opacity: 0.75 }}>
+            Please check that your <strong>Meta Ad Account ID</strong> is correct (e.g. <code>act_123456789</code>) and your <strong>System User Access Token</strong> has <code>ads_read</code>, <code>ads_management</code>, and <code>leads_retrieval</code> permissions.
+          </div>
+        </div>
+      )}
+
+      {insights && insights.status === "unconfigured" && (
+        <div style={{ padding: "12px 16px", borderRadius: 8, background: "rgba(59, 130, 246, 0.08)", border: "1px solid rgba(59, 130, 246, 0.2)", fontSize: 13, opacity: 0.85 }}>
+          ℹ️ <strong>Meta Marketing API Not Connected:</strong> Enter your <strong>Meta Ad Account ID</strong> and <strong>System User Access Token</strong> below, then click <em>Save Meta Configuration</em> to view real-time ad performance metrics and spend.
+        </div>
+      )}
       {loading ? (
         <div style={{ fontSize: 13, opacity: 0.7 }}>Loading Meta settings...</div>
       ) : (
