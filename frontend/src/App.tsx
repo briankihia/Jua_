@@ -3968,7 +3968,6 @@ function MetaIntegrationPanel({ me }: { me: Me }) {
           ℹ️ <strong>Meta Marketing API Not Connected:</strong> Enter your <strong>Meta Ad Account ID</strong> and <strong>System User Access Token</strong> below, then click <em>Save Meta Configuration</em> to view real-time ad performance metrics and spend.
         </div>
       )}
-
       {loading ? (
         <div style={{ fontSize: 13, opacity: 0.7 }}>Loading Meta settings...</div>
       ) : (

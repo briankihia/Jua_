@@ -30,6 +30,46 @@
 - [60-Second Demo Script for Judges](#-60-second-demo-script-for-judges)
 - [Project Structure](#-project-structure)
 - [License](#-license)
+=======
+Built for **Jua x MiniHack Bounty 6 (Institutional Knowledge System)** and the
+**Nights of Code — Payments on Avalanche** event in one product.
+
+## Why this design
+- **RAG with citations** — every answer shows which document **and section/page** it
+  came from (e.g. `policy.docx › Travel Policy`).
+- **Honest guardrail** — below a relevance threshold Jua says *"not in the
+  knowledge base"* instead of hallucinating. (100% on the bundled eval set.)
+- **Streaming answers** — responses stream token-by-token over SSE.
+- **Real auth** — email+password (bcrypt) + JWT; sign-up creates a workspace.
+- **Multi-tenant** — a *workspace* = a customer org; members have roles
+  (`admin` / `management` / `member`).
+- **Self-serve uploads** — anyone adds docs (`.pdf` / `.md` / `.txt` / `.docx`) with a
+  visibility scope (`private` / `management` / `workspace` / `department`); admins **govern**
+  (promote/remove) and see **usage analytics**.
+- **Access control** — retrieval is filtered by role, visibility, and department.
+- **PII masking** — chat/DM exports are **auto-detected**; their content is never
+  surfaced — instead Jua suggests *"go talk to Kyle and Felicity"*.
+- **Credit metering + Avalanche payments** — 1 credit = 1 grounded query; top up
+  with USDC on Fuji (backend verifies the on-chain transfer, replay-protected).
+
+## New: Department Permissions & Scoped Search
+To support structured corporate access control and cut down search noise, Jua now features **Departments**:
+* **Department Visibility**: Documents can be restricted to a specific department. Only members of that department (plus Admins/Management) can retrieve or view them.
+* **Upload Security**: Members can only upload or edit documents under their *own* department (enforced by backend validation returning 403, and rendered as a read-only badge in the UI). Admins/Management bypass this restriction to categorize files globally.
+* **Scoped Search**: Users can narrow down their search context in the query options bar:
+  1. **🌐 Entire Workspace**: Search all accessible corporate, department, and private documents.
+  2. **📁 My Department**: Pre-filters retrieval strictly to their department's docs, saving database resources and LLM context size.
+  3. **🔒 My Private Space**: Restricts search exclusively to their private uploads/notes.
+* **Admin Controls**: Workspace Admins can create new departments and assign colleagues to departments in the **Workspace Admin** panel.
+* **Visual Knowledge Graph**: Documents are dynamically clustered in distinct spatial quadrants based on their visibility category and department, preventing overlapping or scattering. Department documents are colored Emerald Green (`#10B981`) on the graph. Hovering over a node displays a detailed tooltip showing the filename, visibility setting, and department scope, allowing teams to audit internal link networks within and across departments.
+
+
+## Stack
+- **Backend**: FastAPI + SQLModel (SQLite), model2vec embeddings + a numpy vector
+  store (no native deps), Claude for answers, web3.py for payment verification.
+- **Frontend**: Vite (React, TS) + viem for the wallet.
+- **Contract**: `contracts/MockUSDC.sol` — 6-decimal ERC-20 with an open faucet.
+>>>>>>> origin/main
 
 ---
 
@@ -326,4 +366,3 @@ Sample documents and accounts are automatically seeded on startup:
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
-
