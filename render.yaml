@@ -8,6 +8,7 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     plan: starter # Starter plan is required to attach a persistent disk for SQLite/Chroma
     envVars:
+      - key: DB_URL
         value: postgresql://postgres.woeskbdtnckhfdznaymz:Kihia.kiama1@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
       - key: CHROMA_DIR
         value: /data/chroma_store
@@ -24,7 +25,11 @@ services:
       - key: DEMO_PASSWORD
         value: demo1234
       - key: CORS_ORIGINS
-        value: https://kuzana-v4.vercel.app,http://localhost:5173,http://localhost:3000
+        value: https://kuzana-v4.vercel.app,https://kuzana-v5.vercel.app,http://localhost:5173,http://localhost:3000
+      - key: USDC_CONTRACT_ADDRESS
+        value: "0x75BEbDa61Af34Ff00d9affa5a7F9BF069a060FB1"
+      - key: TREASURY_ADDRESS
+        value: "0x35a4d58be3F6eEE0D03Eaae35B8E521601BFF66d"
     disk:
       name: kuzana-storage
       mountPath: /data
@@ -43,6 +48,6 @@ services:
           type: web
           property: host
       - key: NEXT_PUBLIC_USDC_ADDRESS
-        value: "0xYourMockUSDCContractAddress" # Update this to your deployed MockUSDC contract address on Fuji
+        value: "0x75BEbDa61Af34Ff00d9affa5a7F9BF069a060FB1"
       - key: NEXT_PUBLIC_TREASURY_ADDRESS
-        value: "0xYourTreasuryWalletAddress" # Update this to your treasury wallet address
+        value: "0x35a4d58be3F6eEE0D03Eaae35B8E521601BFF66d"

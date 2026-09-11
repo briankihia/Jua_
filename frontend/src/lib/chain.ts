@@ -46,23 +46,58 @@ const ERC20_ABI = [
   },
 ] as const;
 
+// EIP-6963 multi-wallet discovery: modern wallets (MetaMask, Core, Rabby, etc.) announce
+// themselves instead of fighting over the single legacy `window.ethereum` slot, which
+// can be overwritten or conflict when multiple wallets are installed.
+type EIP6963 = { info: { uuid: string; name: string; rdns: string }; provider: any };
+const discovered: EIP6963[] = [];
+
+if (typeof window !== "undefined") {
+  window.addEventListener("eip6963:announceProvider", (e: any) => {
+    const d = e.detail as EIP6963;
+    if (d?.info?.uuid && !discovered.some((p) => p.info.uuid === d.info.uuid)) {
+      discovered.push(d);
+    }
+  });
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+}
+
+function pickProvider() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("eip6963:requestProvider")); // catch late wallet announcements
+  }
+  if (discovered.length > 0) {
+    const mm =
+      discovered.find((p) => p.info.rdns === "io.metamask") ||
+      discovered.find((p) => /metamask/i.test(p.info.name));
+    return (mm || discovered[0]).provider;
+  }
+  // Legacy fallback: single wallet or multi-provider array
+  const w = (globalThis as any).ethereum;
+  if (w?.providers?.length) {
+    return w.providers.find((p: any) => p.isMetaMask) || w.providers[0];
+  }
+  return w;
+}
+
 function eth() {
-  const e = (globalThis as any).ethereum;
+  const e = pickProvider();
   if (!e) throw new Error("No wallet found. Install MetaMask or Core.");
   return e;
 }
 
 export async function connectWallet(): Promise<string> {
-  const accounts: string[] = await eth().request({ method: "eth_requestAccounts" });
+  const provider = eth();
+  const accounts: string[] = await provider.request({ method: "eth_requestAccounts" });
   // Make sure we're on Fuji.
   try {
-    await eth().request({
+    await provider.request({
       method: "wallet_switchEthereumChain",
       params: [{ chainId: "0xa869" }], // 43113
     });
   } catch (e: any) {
     if (e.code === 4902) {
-      await eth().request({
+      await provider.request({
         method: "wallet_addEthereumChain",
         params: [
           {
@@ -93,6 +128,9 @@ function clients(account: string) {
 export async function getUsdcBalance(account: string): Promise<number> {
   if (account.startsWith("0xMock")) {
     return 1000.0;
+  }
+  if (!USDC || USDC === "0x0000000000000000000000000000000000000000") {
+    return 0.0;
   }
   const { pub } = clients(account);
   try {

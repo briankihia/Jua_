@@ -30,6 +30,8 @@ chroma_store/
 !*.env.local.example
 !backend/.env.example
 !frontend/.env.local.example
+.deployer_key
+*.deployer_key
 
 # Node & Frontend Build Artifacts
 node_modules/

@@ -1012,7 +1012,13 @@ function TopUpPanel({
         await updateBalance(wallet);
       }
     } catch (e: any) {
-      setMsg(`⚠️ ${e.message}`);
+      let errStr = e.message || String(e);
+      if (errStr.includes("nonce too low")) {
+        errStr = "Wallet Nonce Desynced: In MetaMask, go to Settings → Advanced → 'Clear activity tab data' (Reset Account) and retry.";
+      } else if (errStr.includes("User rejected") || errStr.includes("User denied")) {
+        errStr = "Transaction was rejected in wallet.";
+      }
+      setMsg(`⚠️ ${errStr}`);
     } finally {
       setBusy("");
     }
@@ -1037,7 +1043,13 @@ function TopUpPanel({
       setMsg(`Subscription Activated: ${selectedTier.display_name} tier active! ✓`);
       await updateBalance(wallet);
     } catch (e: any) {
-      setMsg(`⚠️ ${e.message}`);
+      let errStr = e.message || String(e);
+      if (errStr.includes("nonce too low")) {
+        errStr = "Wallet Nonce Desynced: In MetaMask, go to Settings → Advanced → 'Clear activity tab data' (Reset Account) and retry.";
+      } else if (errStr.includes("User rejected") || errStr.includes("User denied")) {
+        errStr = "Transaction was rejected in wallet.";
+      }
+      setMsg(`⚠️ ${errStr}`);
     } finally {
       setBusy("");
     }
