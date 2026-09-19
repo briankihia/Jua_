@@ -1,0 +1,70 @@
+/* ============================================================
+   AUTH — full-page split (jua-app-ui.html)
+   Left: editorial panel carrying the thread. Right: the form.
+   ============================================================ */
+.auth{ min-height:100svh; display:grid; grid-template-columns:1fr; }
+@media(min-width:900px){ .auth{ grid-template-columns:1.05fr .95fr; } }
+
+/* ---------- left ---------- */
+.auth-aside{
+  display:none; position:relative; overflow:hidden;
+  background:var(--ink-2); border-right:1px solid var(--line);
+  padding:clamp(2rem,4vw,3.5rem);
+  flex-direction:column; justify-content:space-between;
+}
+@media(min-width:900px){ .auth-aside{ display:flex; } }
+.auth-web{
+  position:absolute; inset:0; opacity:.5;
+  background-image:linear-gradient(to right,var(--line-2) 1px,transparent 1px),
+                   linear-gradient(to bottom,var(--line-2) 1px,transparent 1px);
+  background-size:96px 96px;
+  mask-image:radial-gradient(90% 70% at 30% 40%,#000,transparent 75%);
+  -webkit-mask-image:radial-gradient(90% 70% at 30% 40%,#000,transparent 75%);
+}
+.auth-thread{ position:absolute; inset:0; width:100%; height:100%; }
+.auth-thread path{
+  fill:none; stroke:var(--acc); stroke-width:1; opacity:.5;
+  stroke-dasharray:1400; stroke-dashoffset:1400;
+  animation:auth-draw 2.4s var(--ease) forwards;
+}
+.auth-thread circle{ fill:var(--acc); }
+@keyframes auth-draw{ to{ stroke-dashoffset:0 } }
+
+.aside-in{ position:relative; z-index:2; }
+.aside-mark{ font-family:var(--serif); font-size:1.7rem; }
+.aside-mark sup{ font-family:var(--mono); font-size:.5rem; letter-spacing:.14em; opacity:.6; }
+.aside-quote{
+  font-family:var(--serif); font-size:clamp(1.9rem,3.2vw,3rem);
+  line-height:1.08; letter-spacing:-.02em; max-width:16ch; margin:0;
+}
+.aside-quote em{ font-style:italic; color:var(--acc); }
+.aside-foot{
+  display:flex; justify-content:space-between; align-items:flex-end;
+  gap:1rem; position:relative; z-index:2;
+}
+
+/* ---------- right ---------- */
+.auth-main{
+  display:flex; align-items:center; justify-content:center;
+  padding:clamp(1.5rem,6vw,4rem) clamp(1.25rem,5vw,3rem);
+}
+.auth-form{ width:100%; max-width:380px; }
+.auth-mark{ font-family:var(--serif); font-size:2rem; margin-bottom:2.5rem; }
+@media(min-width:900px){ .auth-mark{ display:none; } }
+.auth-form h1{
+  font-family:var(--serif); font-weight:400;
+  font-size:clamp(2rem,6vw,2.6rem); letter-spacing:-.02em; margin:0 0 .4rem;
+}
+.auth-form .sub{ color:var(--muted); font-size:.92rem; margin:0 0 2.2rem; }
+
+.auth-switch{
+  margin-top:1.6rem; padding-top:1.3rem; border-top:1px solid var(--line-2);
+  font-size:.82rem; color:var(--muted);
+}
+.auth-switch a{ color:var(--acc); }
+.auth-switch a:hover{ color:var(--acc-2); }
+
+.shake{ animation:shake .42s var(--ease); }
+@keyframes shake{
+  10%,90%{transform:translateX(-2px)} 30%,70%{transform:translateX(4px)} 50%{transform:translateX(-4px)}
+}

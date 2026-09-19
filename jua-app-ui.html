@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jua — sign in &amp; workspace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   JUA — sign in + workspace concept
+   Same tokens as the marketing concept. The thread carries through.
+   ============================================================ */
+:root{
+  --ink:    #0A0C11;
+  --ink-2:  #11141B;
+  --ink-3:  #171B23;
+  --ink-4:  #1E232D;
+  --acc:    #F5A524;
+  --acc-2:  #FFC96B;
+  --ok:     #4FB477;
+  --err:    #E5484D;
+  --bone:   #F4F1EA;
+  --muted:  #838A95;
+  --line:   rgba(244,241,234,0.11);
+  --line-2: rgba(244,241,234,0.055);
+
+  --sans: 'Inter Tight','Helvetica Neue',Helvetica,Arial,sans-serif;
+  --serif:'Instrument Serif','Times New Roman',Times,serif;
+  --mono: 'JetBrains Mono',ui-monospace,'SF Mono',Menlo,monospace;
+  --ease: cubic-bezier(.22,1,.36,1);
+  --side: 248px;
+}
+:root:not([data-theme="light"]){ color-scheme:dark; }
+@media (prefers-color-scheme:light){ :root:not([data-theme="light"]){ color-scheme:dark; } }
+
+*,*::before,*::after{ box-sizing:border-box; }
+html{ -webkit-text-size-adjust:100%; }
+body{
+  margin:0; background:var(--ink); color:var(--bone);
+  font-family:var(--sans); font-weight:300; line-height:1.5;
+  -webkit-font-smoothing:antialiased; overflow-x:hidden;
+}
+a{ color:inherit; text-decoration:none; }
+button{ font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+input{ font:inherit; color:inherit; }
+::selection{ background:var(--acc); color:var(--ink); }
+.mono{ font-family:var(--mono); font-size:.64rem; letter-spacing:.15em; text-transform:uppercase; color:var(--muted); }
+.serif{ font-family:var(--serif); font-weight:400; }
+
+.grain{
+  position:fixed; inset:-50%; pointer-events:none; z-index:9998;
+  opacity:.035; mix-blend-mode:screen;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation:gr 6s steps(6) infinite;
+}
+@keyframes gr{0%{transform:translate(0,0)}25%{transform:translate(-3%,2%)}50%{transform:translate(2%,-3%)}75%{transform:translate(-2%,-1%)}100%{transform:translate(0,0)}}
+
+/* ============================================================
+   AUTH
+   ============================================================ */
+.auth{ min-height:100svh; display:grid; grid-template-columns:1fr; transition:opacity .7s var(--ease), transform .7s var(--ease); }
+@media(min-width:900px){ .auth{ grid-template-columns:1.05fr .95fr; } }
+.auth.gone{ opacity:0; transform:scale(.985); pointer-events:none; position:absolute; inset:0; }
+
+/* left — editorial panel */
+.auth-aside{
+  display:none; position:relative; overflow:hidden;
+  background:var(--ink-2); border-right:1px solid var(--line);
+  padding:clamp(2rem,4vw,3.5rem); flex-direction:column; justify-content:space-between;
+}
+@media(min-width:900px){ .auth-aside{ display:flex; } }
+.auth-aside .web{
+  position:absolute; inset:0; opacity:.5;
+  background-image:linear-gradient(to right,var(--line-2) 1px,transparent 1px),
+                   linear-gradient(to bottom,var(--line-2) 1px,transparent 1px);
+  background-size:96px 96px;
+  mask-image:radial-gradient(90% 70% at 30% 40%,#000,transparent 75%);
+  -webkit-mask-image:radial-gradient(90% 70% at 30% 40%,#000,transparent 75%);
+}
+.auth-thread{ position:absolute; inset:0; width:100%; height:100%; }
+.auth-thread path{ fill:none; stroke:var(--acc); stroke-width:1; opacity:.5; }
+.auth-thread circle{ fill:var(--acc); }
+.aside-in{ position:relative; z-index:2; }
+.aside-mark{ font-family:var(--serif); font-size:1.7rem; }
+.aside-mark sup{ font-family:var(--mono); font-size:.5rem; letter-spacing:.14em; opacity:.6; }
+.aside-quote{
+  font-family:var(--serif); font-size:clamp(1.9rem,3.2vw,3rem);
+  line-height:1.08; letter-spacing:-.02em; max-width:16ch; margin:0;
+}
+.aside-quote em{ font-style:italic; color:var(--acc); }
+.aside-foot{ display:flex; justify-content:space-between; align-items:flex-end; gap:1rem; position:relative; z-index:2; }
+
+/* right — the form */
+.auth-main{ display:flex; align-items:center; justify-content:center; padding:clamp(1.5rem,6vw,4rem) clamp(1.25rem,5vw,3rem); }
+.form-wrap{ width:100%; max-width:380px; }
+.form-mark{ font-family:var(--serif); font-size:2rem; margin-bottom:2.5rem; display:none; }
+@media(max-width:899px){ .form-mark{ display:block; } }
+.form-wrap h1{ font-family:var(--serif); font-weight:400; font-size:clamp(2rem,6vw,2.6rem); letter-spacing:-.02em; margin:0 0 .4rem; }
+.form-wrap .sub{ color:var(--muted); font-size:.92rem; margin:0 0 2.2rem; }
+
+.field{ margin-bottom:1.1rem; }
+.field label{ display:block; margin-bottom:.45rem; }
+.inp-wrap{ position:relative; }
+.inp{
+  width:100%; background:var(--ink-2); border:1px solid var(--line);
+  border-radius:3px; padding:.85rem 1rem; font-size:.95rem; font-weight:300;
+  transition:border-color .3s var(--ease), background .3s var(--ease);
+}
+.inp::placeholder{ color:#565C66; }
+.inp:focus{ outline:none; border-color:var(--acc); background:var(--ink-3); }
+.field.bad .inp{ border-color:var(--err); }
+.field.good .inp{ border-color:rgba(79,180,119,.5); }
+.peek{
+  position:absolute; right:.6rem; top:50%; transform:translateY(-50%);
+  font-family:var(--mono); font-size:.58rem; letter-spacing:.14em;
+  color:var(--muted); padding:.3rem .5rem; border-radius:2px;
+}
+.peek:hover{ color:var(--acc); }
+.err{
+  display:flex; align-items:center; gap:.4rem;
+  color:var(--err); font-size:.78rem; margin-top:.4rem;
+  max-height:0; opacity:0; overflow:hidden;
+  transition:max-height .3s var(--ease), opacity .3s var(--ease);
+}
+.field.bad .err{ max-height:3rem; opacity:1; }
+.err::before{ content:'!'; font-family:var(--mono); font-size:.6rem; width:13px; height:13px; border:1px solid var(--err); border-radius:50%; display:grid; place-items:center; flex:none; }
+
+.row-between{ display:flex; justify-content:space-between; align-items:center; margin:1.3rem 0 1.5rem; }
+.remember{ display:flex; align-items:center; gap:.55rem; font-size:.85rem; color:var(--muted); cursor:pointer; }
+.box{ width:15px; height:15px; border:1px solid var(--line); border-radius:2px; display:grid; place-items:center; transition:.25s var(--ease); }
+.remember.on .box{ background:var(--acc); border-color:var(--acc); }
+.remember.on .box::after{ content:''; width:7px; height:4px; border-left:1.5px solid var(--ink); border-bottom:1.5px solid var(--ink); transform:rotate(-45deg) translate(1px,-1px); }
+
+.btn{
+  width:100%; background:var(--acc); color:var(--ink);
+  border-radius:3px; padding:.9rem 1rem; font-weight:500; font-size:.92rem;
+  display:flex; align-items:center; justify-content:center; gap:.6rem;
+  transition:background .3s var(--ease), opacity .3s var(--ease);
+}
+.btn:hover{ background:var(--acc-2); }
+.btn[disabled]{ opacity:.55; cursor:wait; }
+.spin{ width:13px; height:13px; border:1.6px solid rgba(10,12,17,.3); border-top-color:var(--ink); border-radius:50%; animation:sp .7s linear infinite; display:none; }
+.btn.loading .spin{ display:block; }
+@keyframes sp{ to{ transform:rotate(360deg) } }
+
+.form-err{
+  border:1px solid rgba(229,72,77,.4); background:rgba(229,72,77,.07);
+  border-radius:3px; padding:.7rem .85rem; font-size:.84rem; color:#FFB3B5;
+  margin-bottom:1.2rem; display:none;
+}
+.form-err.show{ display:block; }
+.shake{ animation:shake .42s var(--ease); }
+@keyframes shake{ 10%,90%{transform:translateX(-2px)} 30%,70%{transform:translateX(4px)} 50%{transform:translateX(-4px)} }
+
+.hint{
+  margin-top:1.6rem; padding-top:1.3rem; border-top:1px solid var(--line-2);
+  font-size:.8rem; color:var(--muted);
+}
+.hint code{ font-family:var(--mono); font-size:.72rem; color:var(--acc-2); }
+
+/* ============================================================
+   APP SHELL
+   ============================================================ */
+.app{ display:none; min-height:100svh; }
+.app.live{ display:block; }
+@media(min-width:900px){ .app.live{ display:grid; grid-template-columns:var(--side) 1fr; } }
+
+/* sidebar */
+.side{
+  display:none; border-right:1px solid var(--line); background:var(--ink-2);
+  padding:1.2rem; flex-direction:column; gap:1.6rem;
+  position:sticky; top:0; height:100svh;
+}
+@media(min-width:900px){ .side{ display:flex; } }
+.ws{
+  display:flex; align-items:center; gap:.7rem;
+  border:1px solid var(--line); border-radius:3px; padding:.6rem .7rem;
+}
+.ws-badge{ width:26px; height:26px; border-radius:3px; background:var(--acc); color:var(--ink); display:grid; place-items:center; font-family:var(--serif); font-size:1rem; flex:none; }
+.ws-name{ font-size:.85rem; line-height:1.2; }
+.ws-name em{ font-style:normal; display:block; font-size:.66rem; color:var(--muted); }
+.side-nav{ display:grid; gap:.15rem; }
+.snav{
+  display:flex; align-items:center; gap:.7rem; width:100%;
+  padding:.6rem .7rem; border-radius:3px; font-size:.9rem;
+  color:rgba(244,241,234,.66); text-align:left;
+  transition:background .25s var(--ease), color .25s var(--ease);
+}
+.snav:hover{ background:var(--ink-3); color:var(--bone); }
+.snav.on{ background:var(--ink-4); color:var(--bone); }
+.snav .ic{ width:14px; height:14px; flex:none; border:1px solid currentColor; border-radius:2px; opacity:.6; position:relative; }
+.snav.on .ic{ border-color:var(--acc); background:rgba(245,165,36,.2); opacity:1; }
+.snav .cnt{ margin-left:auto; font-family:var(--mono); font-size:.58rem; color:var(--muted); }
+.side-foot{ margin-top:auto; display:grid; gap:.9rem; }
+.tenancy{ border:1px dashed rgba(245,165,36,.4); border-radius:3px; padding:.7rem; }
+.tenancy .t{ display:flex; align-items:center; gap:.45rem; font-family:var(--mono); font-size:.58rem; letter-spacing:.12em; text-transform:uppercase; color:var(--acc); }
+.led{ width:6px; height:6px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 3px rgba(79,180,119,.15); }
+.tenancy p{ margin:.4rem 0 0; font-size:.72rem; color:var(--muted); line-height:1.4; }
+.me{ display:flex; align-items:center; gap:.6rem; }
+.av{ width:28px; height:28px; border-radius:50%; background:var(--ink-4); display:grid; place-items:center; font-size:.72rem; flex:none; }
+
+/* main */
+.stage{ min-width:0; display:flex; flex-direction:column; padding-bottom:72px; }
+@media(min-width:900px){ .stage{ padding-bottom:0; } }
+.top{
+  display:flex; align-items:center; gap:.8rem;
+  padding:.85rem clamp(1rem,3vw,2rem); border-bottom:1px solid var(--line);
+  position:sticky; top:0; background:rgba(10,12,17,.86); backdrop-filter:blur(10px); z-index:20;
+}
+.top .brand{ font-family:var(--serif); font-size:1.25rem; }
+@media(min-width:900px){ .top .brand{ display:none; } }
+.kbd{ margin-left:auto; display:flex; align-items:center; gap:.4rem; }
+.kbd span{ font-family:var(--mono); font-size:.56rem; border:1px solid var(--line); border-radius:2px; padding:.15rem .35rem; color:var(--muted); }
+.view{ padding:clamp(1.5rem,4vw,3rem) clamp(1rem,3vw,2.5rem); display:none; animation:vin .5s var(--ease); }
+.view.on{ display:block; }
+@keyframes vin{ from{ opacity:0; transform:translateY(10px) } to{ opacity:1; transform:none } }
+.view h2{ font-family:var(--serif); font-weight:400; font-size:clamp(1.8rem,4.2vw,2.8rem); letter-spacing:-.02em; margin:0 0 .3rem; }
+.view .lede{ color:var(--muted); font-size:.92rem; margin:0 0 2rem; }
+
+/* ask */
+.ask-input{
+  display:flex; align-items:center; gap:.8rem;
+  border:1px solid var(--line); border-radius:3px; background:var(--ink-2);
+  padding:.9rem 1rem; transition:border-color .3s var(--ease);
+}
+.ask-input:focus-within{ border-color:var(--acc); }
+.ask-input input{ flex:1; background:none; border:0; outline:none; font-size:1rem; font-weight:300; min-width:0; }
+.ask-input input::placeholder{ color:#565C66; }
+.go{ font-family:var(--mono); font-size:.58rem; letter-spacing:.14em; color:var(--acc); flex:none; }
+.chips{ display:flex; flex-wrap:wrap; gap:.45rem; margin:1rem 0 2rem; }
+.chip{ border:1px solid var(--line); border-radius:2px; padding:.42rem .8rem; font-size:.78rem; color:rgba(244,241,234,.72); transition:.3s var(--ease); }
+.chip:hover,.chip.on{ border-color:var(--acc); color:var(--acc); }
+
+.answer{ position:relative; border:1px solid var(--line); border-radius:3px; background:var(--ink-2); padding:clamp(1.1rem,3vw,1.8rem); }
+#threads{ position:absolute; inset:0; pointer-events:none; overflow:visible; z-index:1; }
+#threads path{ fill:none; stroke:var(--acc); stroke-width:1; opacity:.4; transition:opacity .3s,stroke-width .3s; }
+#threads path.hot{ opacity:1; stroke-width:1.6; }
+.a-head{ display:flex; align-items:center; gap:.5rem; margin-bottom:1rem; position:relative; z-index:2; }
+.a-q{ font-family:var(--serif); font-size:clamp(1.15rem,2.6vw,1.6rem); line-height:1.25; margin:0 0 .9rem; position:relative; z-index:2; }
+.a-body{ font-size:.96rem; line-height:1.75; color:rgba(244,241,234,.85); margin:0; min-height:5rem; position:relative; z-index:2; }
+.tied{ color:var(--bone); box-shadow:inset 0 -1px 0 rgba(245,165,36,.5); transition:background .3s,box-shadow .3s; }
+.tied.hot{ background:rgba(245,165,36,.14); box-shadow:inset 0 -1px 0 var(--acc); }
+.caret{ display:inline-block; width:7px; height:1.05em; background:var(--acc); vertical-align:-2px; animation:bl .9s steps(2) infinite; }
+@keyframes bl{0%,49%{opacity:1}50%,100%{opacity:0}}
+.srcs{ display:flex; flex-wrap:wrap; gap:.45rem; margin-top:3rem; position:relative; z-index:2; }
+.src{ opacity:0; transform:translateY(8px); border:1px solid rgba(245,165,36,.28); border-radius:2px; padding:.4rem .65rem; font-family:var(--mono); font-size:.58rem; letter-spacing:.05em; color:var(--acc-2); transition:.45s var(--ease); }
+.src.show{ opacity:1; transform:none; }
+.src.hot{ background:rgba(245,165,36,.14); }
+.a-foot{ display:flex; gap:1.2rem; margin-top:1.4rem; padding-top:1.1rem; border-top:1px solid var(--line-2); position:relative; z-index:2; }
+.a-foot button{ font-size:.78rem; color:var(--muted); }
+.a-foot button:hover{ color:var(--bone); }
+
+/* table */
+.tbl{ width:100%; border-collapse:collapse; font-size:.86rem; }
+.tbl th{ text-align:left; font-family:var(--mono); font-size:.58rem; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); font-weight:400; padding:.7rem .8rem; border-bottom:1px solid var(--line); white-space:nowrap; }
+.tbl td{ padding:.85rem .8rem; border-bottom:1px solid var(--line-2); color:rgba(244,241,234,.8); }
+.tbl tr:hover td{ background:var(--ink-2); }
+.tbl td.f{ font-family:var(--mono); font-size:.72rem; color:var(--muted); }
+.tbl-scroll{ overflow-x:auto; border:1px solid var(--line); border-radius:3px; }
+.tag{ display:inline-flex; align-items:center; gap:.35rem; font-family:var(--mono); font-size:.56rem; letter-spacing:.1em; text-transform:uppercase; padding:.2rem .45rem; border-radius:2px; }
+.tag.ok{ color:var(--ok); background:rgba(79,180,119,.1); }
+.tag.wait{ color:var(--acc); background:rgba(245,165,36,.1); }
+
+/* connectors */
+.cards{ display:grid; gap:.8rem; }
+@media(min-width:680px){ .cards{ grid-template-columns:repeat(2,1fr); } }
+@media(min-width:1200px){ .cards{ grid-template-columns:repeat(3,1fr); } }
+.card{ border:1px solid var(--line); border-radius:3px; background:var(--ink-2); padding:1.1rem; display:flex; flex-direction:column; gap:.6rem; transition:border-color .3s var(--ease); }
+.card:hover{ border-color:rgba(244,241,234,.25); }
+.card .ct{ display:flex; align-items:center; gap:.6rem; }
+.card .sq{ width:26px; height:26px; border-radius:3px; background:var(--ink-4); display:grid; place-items:center; font-family:var(--serif); font-size:.9rem; flex:none; }
+.card h4{ margin:0; font-size:.95rem; font-weight:500; }
+.card p{ margin:0; font-size:.8rem; color:var(--muted); line-height:1.5; flex:1; }
+.sw{ margin-left:auto; width:34px; height:19px; border-radius:100px; background:var(--ink-4); position:relative; transition:background .3s var(--ease); flex:none; }
+.sw::after{ content:''; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:var(--muted); transition:.3s var(--ease); }
+.sw.on{ background:rgba(245,165,36,.3); }
+.sw.on::after{ left:17px; background:var(--acc); }
+
+/* deployment */
+.dep{ display:grid; gap:.8rem; }
+@media(min-width:900px){ .dep{ grid-template-columns:1.4fr 1fr; } }
+.vault{ position:relative; border-radius:3px; background:var(--ink-2); padding:clamp(1.1rem,3vw,1.8rem); overflow:hidden; }
+.vault svg.vb{ position:absolute; inset:0; }
+.vault svg.vb rect{ fill:none; stroke:var(--acc); stroke-width:1.2; stroke-dasharray:11 8; opacity:.5; animation:dash 24s linear infinite; }
+@keyframes dash{ to{ stroke-dashoffset:-400 } }
+.vault .in{ position:relative; z-index:2; }
+.kv{ display:grid; gap:.7rem; margin-top:1.2rem; }
+.kv div{ display:flex; justify-content:space-between; gap:1rem; font-size:.84rem; border-bottom:1px solid var(--line-2); padding-bottom:.55rem; }
+.kv span:first-child{ color:var(--muted); }
+.kv span:last-child{ font-family:var(--mono); font-size:.72rem; text-align:right; }
+.panel{ border:1px solid var(--line); border-radius:3px; background:var(--ink-2); padding:clamp(1.1rem,3vw,1.8rem); }
+.panel h4{ margin:.5rem 0 1rem; font-size:.95rem; font-weight:500; }
+.feed{ list-style:none; margin:0; padding:0; display:grid; gap:.8rem; font-size:.84rem; color:rgba(244,241,234,.78); }
+.feed li{ display:flex; gap:.65rem; align-items:flex-start; }
+.feed li::before{ content:''; width:14px; height:1px; background:var(--acc); margin-top:.6rem; flex:none; }
+.note{ margin-top:1.2rem; font-family:var(--serif); font-style:italic; font-size:1.05rem; color:var(--acc-2); }
+
+/* mobile tabs */
+.tabs{
+  position:fixed; bottom:0; left:0; right:0; z-index:60;
+  display:flex; border-top:1px solid var(--line); background:rgba(10,12,17,.94);
+  backdrop-filter:blur(12px);
+}
+@media(min-width:900px){ .tabs{ display:none; } }
+.tab{ flex:1; padding:.75rem .3rem calc(.75rem + env(safe-area-inset-bottom)); display:grid; gap:.25rem; place-items:center; font-family:var(--mono); font-size:.52rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+.tab .ic{ width:14px; height:14px; border:1px solid currentColor; border-radius:2px; opacity:.6; }
+.tab.on{ color:var(--acc); }
+.tab.on .ic{ border-color:var(--acc); background:rgba(245,165,36,.2); opacity:1; }
+
+@media (prefers-reduced-motion:reduce){ *{ animation-duration:.001s !important; transition-duration:.001s !important; } }
+</style>
+</head>
+<body>
+<div class="grain"></div>
+
+<!-- ============================ AUTH ============================ -->
+<div class="auth" id="auth">
+  <aside class="auth-aside">
+    <div class="web"></div>
+    <svg class="auth-thread" viewBox="0 0 600 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path id="aThread" d="M80,120 C240,160 200,300 340,330 C480,360 420,520 300,560 C200,594 160,690 260,730"></path>
+      <circle cx="80" cy="120" r="3.5"></circle>
+      <circle cx="340" cy="330" r="3.5"></circle>
+      <circle cx="300" cy="560" r="3.5"></circle>
+      <circle cx="260" cy="730" r="3.5"></circle>
+    </svg>
+    <div class="aside-in aside-mark">Jua<sup>001</sup></div>
+    <p class="aside-quote aside-in">Knowing is <em>being able to check.</em></p>
+    <div class="aside-foot">
+      <span class="mono">Kiswahili · to know</span>
+      <span class="mono">Your cloud · eu-west-1</span>
+    </div>
+  </aside>
+
+  <main class="auth-main">
+    <div class="form-wrap">
+      <div class="form-mark serif">Jua</div>
+      <h1>Sign in</h1>
+      <p class="sub">Your workspace runs in your own cloud. We never see what's in it.</p>
+
+      <div class="form-err" id="formErr">We couldn't find an account with those details.</div>
+
+      <form id="loginForm" novalidate>
+        <div class="field" id="fEmail">
+          <label class="mono" for="email">Work email</label>
+          <div class="inp-wrap">
+            <input class="inp" id="email" type="email" inputmode="email" autocomplete="email" placeholder="you@company.com">
+          </div>
+          <div class="err" id="eEmail">Enter a valid email address.</div>
+        </div>
+
+        <div class="field" id="fPass">
+          <label class="mono" for="pass">Password</label>
+          <div class="inp-wrap">
+            <input class="inp" id="pass" type="password" autocomplete="current-password" placeholder="••••••••" style="padding-right:4rem">
+            <button type="button" class="peek" id="peek">Show</button>
+          </div>
+          <div class="err" id="ePass">Password must be at least 8 characters.</div>
+        </div>
+
+        <div class="row-between">
+          <div class="remember" id="remember"><span class="box"></span> Keep me signed in</div>
+          <a href="#" class="mono" style="color:var(--acc)">Forgot?</a>
+        </div>
+
+        <button class="btn" id="submit" type="submit"><span class="spin"></span><span id="btnTxt">Sign in</span></button>
+      </form>
+
+      <div class="hint">
+        Demo — <code>demo@jua.africa</code> / <code>jua12345</code>. Everything validates client-side before it ever hits the network.
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ============================ APP ============================ -->
+<div class="app" id="app">
+
+  <aside class="side">
+    <div class="ws">
+      <div class="ws-badge">J</div>
+      <div class="ws-name">Kuzana Group<em>Enterprise · BYOC</em></div>
+    </div>
+
+    <nav class="side-nav">
+      <button class="snav on" data-view="ask"><span class="ic"></span>Ask</button>
+      <button class="snav" data-view="library"><span class="ic"></span>Library<span class="cnt">1,284</span></button>
+      <button class="snav" data-view="connectors"><span class="ic"></span>Connectors<span class="cnt">2</span></button>
+      <button class="snav" data-view="deploy"><span class="ic"></span>Deployment</button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="tenancy">
+        <div class="t"><span class="led"></span>Your tenancy</div>
+        <p>aws · eu-west-1<br>Index and documents never leave this account.</p>
+      </div>
+      <div class="me">
+        <div class="av">GW</div>
+        <div style="font-size:.8rem;line-height:1.25">George W.<div class="mono" style="font-size:.56rem">Owner</div></div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="stage">
+    <header class="top">
+      <span class="brand">Jua</span>
+      <div class="kbd"><span class="mono" style="letter-spacing:.1em">⌘</span><span>K</span><span class="mono" style="border:0;padding:0">to ask</span></div>
+    </header>
+
+    <!-- ASK -->
+    <section class="view on" id="v-ask">
+      <h2>What do you want to know?</h2>
+      <p class="lede">1,284 documents indexed · last sync 4 minutes ago</p>
+
+      <div class="ask-input">
+        <input id="qInput" type="text" placeholder="Ask about contracts, policies, suppliers…">
+        <span class="go">↵ Ask</span>
+      </div>
+      <div class="chips" id="chips"></div>
+
+      <div class="answer" id="answer">
+        <svg id="threads" aria-hidden="true"></svg>
+        <div class="a-head"><span class="mono" style="color:var(--acc)">Answer</span><span class="mono">· 3 sources · 1.4s</span></div>
+        <p class="a-q" id="aQ">Pick a question to see how an answer is tied back.</p>
+        <p class="a-body" id="aBody"><span class="caret"></span></p>
+        <div class="srcs" id="aSrc"></div>
+        <div class="a-foot">
+          <button>Copy</button><button>Share</button><button>Open sources</button><button>Wrong?</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section class="view" id="v-library">
+      <h2>Library</h2>
+      <p class="lede">Everything Jua can answer from. Stored in your bucket, indexed in your account.</p>
+      <div class="tbl-scroll">
+        <table class="tbl">
+          <thead><tr><th>Document</th><th>Source</th><th>Chunks</th><th>Indexed</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td>MSA_Enterprise_v4.pdf</td><td class="f">Google Drive</td><td class="f">142</td><td class="f">2h ago</td><td><span class="tag ok">Indexed</span></td></tr>
+            <tr><td>SH_Amendment_2024.docx</td><td class="f">Google Drive</td><td class="f">38</td><td class="f">2h ago</td><td><span class="tag ok">Indexed</span></td></tr>
+            <tr><td>Supplier_Register.xlsx</td><td class="f">Google Drive</td><td class="f">96</td><td class="f">4h ago</td><td><span class="tag ok">Indexed</span></td></tr>
+            <tr><td>Vendor_Onboarding (responses)</td><td class="f">Tally Forms</td><td class="f">311</td><td class="f">12m ago</td><td><span class="tag ok">Indexed</span></td></tr>
+            <tr><td>Bank_Security_Annex.pdf</td><td class="f">Upload</td><td class="f">57</td><td class="f">1d ago</td><td><span class="tag ok">Indexed</span></td></tr>
+            <tr><td>Board_Pack_Q3.pdf</td><td class="f">Upload</td><td class="f">—</td><td class="f">just now</td><td><span class="tag wait">Embedding</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CONNECTORS -->
+    <section class="view" id="v-connectors">
+      <h2>Connectors</h2>
+      <p class="lede">Built on MCP — anything that speaks the protocol becomes a knowledge source.</p>
+      <div class="cards" id="cards"></div>
+    </section>
+
+    <!-- DEPLOYMENT -->
+    <section class="view" id="v-deploy">
+      <h2>Deployment</h2>
+      <p class="lede">Jua runs inside your cloud account. This page is the proof.</p>
+      <div class="dep">
+        <div class="vault">
+          <svg class="vb" preserveAspectRatio="none" aria-hidden="true"><rect x="1" y="1" width="99%" height="99%" rx="3"></rect></svg>
+          <div class="in">
+            <div class="mono" style="color:var(--acc);display:flex;align-items:center;gap:.5rem"><span class="led"></span>Running in your account</div>
+            <div class="kv">
+              <div><span>Provider / region</span><span>aws · eu-west-1</span></div>
+              <div><span>Account</span><span>••••••••4417</span></div>
+              <div><span>Object storage</span><span>s3://kuzana-jua-docs</span></div>
+              <div><span>Vector index</span><span>in-tenancy · 2.1 GB</span></div>
+              <div><span>Encryption key</span><span>customer-managed KMS</span></div>
+              <div><span>Egress to Jua</span><span style="color:var(--ok)">none</span></div>
+            </div>
+            <p class="note">We don't hold your data. That's the product.</p>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="mono">What we shipped in</div>
+          <h4>Version 5.2.0 · applied 3 days ago</h4>
+          <ul class="feed">
+            <li>Application and interface</li>
+            <li>MCP connector layer</li>
+            <li>Retrieval and ranking updates</li>
+            <li>Support access — read-only, time-boxed, revocable by you</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab on" data-view="ask"><span class="ic"></span>Ask</button>
+    <button class="tab" data-view="library"><span class="ic"></span>Library</button>
+    <button class="tab" data-view="connectors"><span class="ic"></span>Connect</button>
+    <button class="tab" data-view="deploy"><span class="ic"></span>Cloud</button>
+  </nav>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- aside thread draw ---------- */
+  var at=document.getElementById('aThread');
+  if(at && at.getTotalLength){
+    var L=at.getTotalLength();
+    at.style.strokeDasharray=L; at.style.strokeDashoffset=L;
+    at.style.transition='stroke-dashoffset '+(reduce?.1:2.4)+'s var(--ease)';
+    requestAnimationFrame(function(){ at.style.strokeDashoffset=0; });
+  }
+
+  /* ============================================================
+     LOGIN — real validation, since that was the gap
+     ============================================================ */
+  var f=document.getElementById('loginForm'),
+      email=document.getElementById('email'), pass=document.getElementById('pass'),
+      fEmail=document.getElementById('fEmail'), fPass=document.getElementById('fPass'),
+      eEmail=document.getElementById('eEmail'), ePass=document.getElementById('ePass'),
+      formErr=document.getElementById('formErr'),
+      btn=document.getElementById('submit'), btnTxt=document.getElementById('btnTxt'),
+      peek=document.getElementById('peek'), remember=document.getElementById('remember');
+
+  var RE=/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+
+  function vEmail(show){
+    var v=email.value.trim(), ok=RE.test(v);
+    eEmail.textContent = v==='' ? 'Enter your work email.' : 'That doesn\u2019t look like a valid email address.';
+    fEmail.classList.toggle('bad', show && !ok);
+    fEmail.classList.toggle('good', ok);
+    return ok;
+  }
+  function vPass(show){
+    var v=pass.value, ok=v.length>=8;
+    ePass.textContent = v==='' ? 'Enter your password.' : 'Password must be at least 8 characters.';
+    fPass.classList.toggle('bad', show && !ok);
+    fPass.classList.toggle('good', ok);
+    return ok;
+  }
+
+  email.addEventListener('blur',function(){ vEmail(true); });
+  pass.addEventListener('blur',function(){ vPass(true); });
+  email.addEventListener('input',function(){ if(fEmail.classList.contains('bad')) vEmail(true); else vEmail(false); formErr.classList.remove('show'); });
+  pass.addEventListener('input',function(){ if(fPass.classList.contains('bad')) vPass(true); else vPass(false); formErr.classList.remove('show'); });
+
+  peek.addEventListener('click',function(){
+    var hid = pass.type==='password';
+    pass.type = hid ? 'text' : 'password';
+    peek.textContent = hid ? 'Hide' : 'Show';
+  });
+  remember.addEventListener('click',function(){ remember.classList.toggle('on'); });
+
+  f.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var a=vEmail(true), b=vPass(true);
+    if(!a||!b){
+      f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake');
+      (!a?email:pass).focus();
+      return;
+    }
+    btn.disabled=true; btn.classList.add('loading'); btnTxt.textContent='Signing in';
+    setTimeout(function(){
+      var ok = email.value.trim().toLowerCase()==='demo@jua.africa' && pass.value==='jua12345';
+      btn.disabled=false; btn.classList.remove('loading'); btnTxt.textContent='Sign in';
+      if(!ok){
+        formErr.classList.add('show');
+        f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake');
+        return;
+      }
+      document.getElementById('auth').classList.add('gone');
+      document.getElementById('app').classList.add('live');
+      window.scrollTo(0,0);
+      setTimeout(function(){ var c=document.querySelector('.chip'); if(c) c.click(); }, 600);
+    }, 900);
+  });
+
+  /* ============================================================
+     VIEW SWITCHING
+     ============================================================ */
+  function show(v){
+    document.querySelectorAll('.view').forEach(function(s){ s.classList.toggle('on', s.id==='v-'+v); });
+    document.querySelectorAll('.snav,.tab').forEach(function(b){ b.classList.toggle('on', b.dataset.view===v); });
+    if(v==='ask') setTimeout(draw,120);
+  }
+  document.querySelectorAll('.snav,.tab').forEach(function(b){
+    b.addEventListener('click',function(){ show(b.dataset.view); });
+  });
+
+  /* ============================================================
+     CONNECTORS
+     ============================================================ */
+  var CONN=[
+    {n:'Google Drive', g:'D', on:true,  d:'Folders, shared drives and native Docs. Indexed on change.'},
+    {n:'Tally Forms',  g:'T', on:true,  d:'Every submission becomes answerable the moment it lands.'},
+    {n:'Notion',       g:'N', on:false, d:'Pages and databases, including nested blocks.'},
+    {n:'Slack',        g:'S', on:false, d:'Channel history as a source. Private channels stay private.'},
+    {n:'SharePoint',   g:'P', on:false, d:'Document libraries and site pages.'},
+    {n:'Custom MCP',   g:'+', on:false, d:'Point Jua at any MCP server you run. No custom integration.'}
+  ];
+  var cards=document.getElementById('cards');
+  CONN.forEach(function(c){
+    var el=document.createElement('div');
+    el.className='card';
+    el.innerHTML='<div class="ct"><span class="sq">'+c.g+'</span><h4>'+c.n+'</h4><span class="sw'+(c.on?' on':'')+'"></span></div><p>'+c.d+'</p><span class="mono">'+(c.on?'Connected':'Not connected')+'</span>';
+    var sw=el.querySelector('.sw'), lab=el.querySelector('.mono');
+    sw.addEventListener('click',function(){
+      sw.classList.toggle('on');
+      lab.textContent = sw.classList.contains('on') ? 'Connected' : 'Not connected';
+    });
+    cards.appendChild(el);
+  });
+
+  /* ============================================================
+     ASK — typing + threads back to source
+     ============================================================ */
+  var QA=[
+    { q:'What is our notice period for enterprise clients?',
+      seg:[{t:'Enterprise agreements carry a '},{t:'90-day written notice period',s:0},
+           {t:' for termination without cause. Two contracts deviate: '},
+           {t:'Stephenson Harwood at 60 days',s:1},{t:', and the '},
+           {t:'2024 Meridian renewal at 120 days',s:2},{t:', tied to the annual commitment clause.'}],
+      src:['MSA_Enterprise_v4 · §12.2','SH_Amendment_2024 · p.3','Meridian_Renewal · §8'] },
+    { q:'Which suppliers have no signed DPA?',
+      seg:[{t:'Three of eleven active suppliers have no countersigned DPA on file: '},
+           {t:'Northgate, Vell Logistics and Corbin & Ward',s:0},{t:'. '},
+           {t:'Northgate was chased twice in March',s:1},{t:' and has not responded since.'}],
+      src:['Supplier_Register · row 14','Procurement_Log_Q1 · p.7'] },
+    { q:'What did we agree on data residency?',
+      seg:[{t:'All customer data must remain '},{t:'within EU regions, including for inference',s:0},
+           {t:'. Because the deployment sits in '},{t:'your own tenancy',s:1},
+           {t:', residency is satisfied by the account region rather than vendor attestation.'}],
+      src:['Bank_Security_Annex · §4.1','BYOC_Deployment_Note'] }
+  ];
+
+  var chips=document.getElementById('chips'), aQ=document.getElementById('aQ'),
+      aBody=document.getElementById('aBody'), aSrc=document.getElementById('aSrc'),
+      svg=document.getElementById('threads'), qInput=document.getElementById('qInput'),
+      typer=null, cur=null;
+
+  QA.forEach(function(item){
+    var b=document.createElement('button');
+    b.className='chip'; b.textContent=item.q;
+    b.addEventListener('click',function(){
+      document.querySelectorAll('.chip').forEach(function(c){c.classList.remove('on');});
+      b.classList.add('on'); qInput.value=item.q; run(item);
+    });
+    chips.appendChild(b);
+  });
+  qInput.addEventListener('keydown',function(e){
+    if(e.key==='Enter'){ var f=document.querySelector('.chip'); if(f) f.click(); }
+  });
+
+  function run(item){
+    if(typer) clearInterval(typer);
+    cur=item; aQ.textContent=item.q; aSrc.innerHTML=''; svg.innerHTML='';
+    aBody.innerHTML='<span class="caret"></span>';
+    var txt=item.seg.map(function(x){return x.t;}).join('');
+    if(reduce){ done(item); return; }
+    var i=0;
+    typer=setInterval(function(){
+      i+=2; aBody.innerHTML=txt.slice(0,i)+'<span class="caret"></span>';
+      if(i>=txt.length){ clearInterval(typer); done(item); }
+    },14);
+  }
+
+  function done(item){
+    aBody.innerHTML=item.seg.map(function(x){
+      return x.s===undefined ? x.t : '<span class="tied" data-i="'+x.s+'">'+x.t+'</span>';
+    }).join('');
+    item.src.forEach(function(s,i){
+      var el=document.createElement('span');
+      el.className='src'; el.dataset.i=i; el.textContent='◆ '+s;
+      aSrc.appendChild(el);
+      setTimeout(function(){ el.classList.add('show'); if(i===item.src.length-1) setTimeout(draw,200); },90+i*120);
+    });
+    document.querySelectorAll('.tied,.src').forEach(function(t){
+      t.addEventListener('mouseenter',function(){ hl(t.dataset.i,true); });
+      t.addEventListener('mouseleave',function(){ hl(t.dataset.i,false); });
+    });
+  }
+
+  function hl(i,on){
+    document.querySelectorAll('.tied[data-i="'+i+'"], .src[data-i="'+i+'"]').forEach(function(e){ e.classList.toggle('hot',on); });
+    var p=svg.querySelector('path[data-i="'+i+'"]'); if(p) p.classList.toggle('hot',on);
+  }
+
+  function draw(){
+    if(!cur) return;
+    svg.innerHTML='';
+    var box=document.getElementById('answer').getBoundingClientRect();
+    svg.setAttribute('viewBox','0 0 '+box.width+' '+box.height);
+    svg.setAttribute('width',box.width); svg.setAttribute('height',box.height);
+    document.querySelectorAll('.tied').forEach(function(t){
+      var i=t.dataset.i, s=aSrc.querySelector('.src[data-i="'+i+'"]');
+      if(!s) return;
+      var a=t.getBoundingClientRect(), b=s.getBoundingClientRect();
+      var x1=a.left-box.left+a.width/2, y1=a.bottom-box.top+2;
+      var x2=b.left-box.left+b.width/2, y2=b.top-box.top-2, my=(y1+y2)/2;
+      var p=document.createElementNS('http://www.w3.org/2000/svg','path');
+      p.setAttribute('d','M'+x1+','+y1+' C'+x1+','+my+' '+x2+','+my+' '+x2+','+y2);
+      p.dataset.i=i; svg.appendChild(p);
+      if(!reduce){
+        var L=p.getTotalLength();
+        p.style.strokeDasharray=L; p.style.strokeDashoffset=L;
+        p.style.transition='stroke-dashoffset .85s var(--ease) '+(i*0.1)+'s, opacity .3s, stroke-width .3s';
+        requestAnimationFrame(function(){ p.style.strokeDashoffset=0; });
+      }
+    });
+  }
+  window.addEventListener('resize',function(){ clearTimeout(window.__rt); window.__rt=setTimeout(draw,140); });
+
+})();
+</script>
+</body>
+</html>
