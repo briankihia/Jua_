@@ -1,0 +1,61 @@
+/* ============================================================
+   JUA — tokens
+   The whole visual system. CLAUDE.md §1.
+   Never hard-code a colour, radius, duration or font outside
+   this file. If a value you want isn't here, add it here first.
+   ============================================================ */
+:root{
+  /* surfaces, darkest to lightest */
+  --ink:    #0A0C11;   /* page background */
+  --ink-2:  #11141B;   /* panels, cards, inputs, table row hover */
+  --ink-3:  #171B23;   /* hovered or focused surface */
+  --ink-4:  #1E232D;   /* active nav, avatars, switch track */
+
+  /* one accent. there is no second accent. */
+  --acc:    #F5A524;
+  --acc-2:  #FFC96B;   /* hover, and accent text on dark */
+
+  /* status only — never decoration */
+  --ok:     #4FB477;
+  --err:    #E5484D;
+  --err-2:  #C93B40;   /* confirmed-destruction hover */
+  --err-tx: #FFB3B5;   /* error text on its 7% fill */
+  --ok-tx:  #A7E0BE;   /* success text on its 7% fill */
+
+  /* text */
+  --bone:   #F4F1EA;   /* primary */
+  --muted:  #838A95;   /* labels, captions, metadata */
+  --ghost:  #565C66;   /* input placeholders — below --muted, never for read text */
+  /* tertiary body is rgba(244,241,234,.80) inline — no token, by design */
+
+  /* hairlines. borders are 1px, always. */
+  --line:   rgba(244,241,234,0.11);
+  --line-2: rgba(244,241,234,0.055);
+
+  /* type */
+  --serif:'Instrument Serif','Times New Roman',Times,serif;
+  --sans: 'Inter Tight','Helvetica Neue',Helvetica,Arial,sans-serif;
+  --mono: 'JetBrains Mono',ui-monospace,'SF Mono',Menlo,monospace;
+
+  /* geometry */
+  --r:      3px;       /* every radius in the product */
+  --r-pill: 100px;     /* switches and pills only */
+
+  /* motion */
+  --ease:   cubic-bezier(.22,1,.36,1);
+  --t-fast: .25s;
+  --t:      .35s;
+  --t-slow: .9s;
+
+  /* ---- layout, derived from §4 ---- */
+  --side:   248px;                      /* sidebar on >=900px */
+  --gut:    clamp(1rem,3vw,2.5rem);     /* page padding */
+  --gut-mk: clamp(1.25rem,4vw,4.5rem);  /* marketing page gutter */
+  --sec-gap:clamp(1.5rem,4vw,3rem);     /* section gap */
+  --pad:    clamp(1.1rem,3vw,1.8rem);   /* card / panel padding */
+  --maxw:   1200px;                     /* content column cap */
+}
+
+/* Dark is the product. There is no light theme (§2). */
+:root:not([data-theme="light"]){ color-scheme:dark; }
+@media (prefers-color-scheme:light){ :root:not([data-theme="light"]){ color-scheme:dark; } }
