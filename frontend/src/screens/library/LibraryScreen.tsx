@@ -47,8 +47,8 @@ export default function LibraryScreen() {
   useEffect(load, [load]);
 
   const isAdmin = me?.role === "admin";
-  const indexed = docs.filter((d) => (d.chunks ?? 0) > 0);
-  const embedding = docs.filter((d) => (d.chunks ?? 0) === 0);
+  const indexed = docs;
+  const embedding: Doc[] = [];
   const deptName = (id?: number | null) => departments.find((d) => d.id === id)?.name;
 
   return (
@@ -97,9 +97,9 @@ export default function LibraryScreen() {
                   </Tag>
                 </td>
                 <td className="f">{d.mine ? "You" : d.uploader}</td>
-                <td className="num">{d.chunks ? d.chunks.toLocaleString() : "—"}</td>
+                <td className="num">{d.chunks !== undefined && d.chunks !== null ? d.chunks.toLocaleString() : "0"}</td>
                 <td>
-                  {d.chunks > 0 ? <Tag tone="ok">Indexed</Tag> : <Tag tone="acc">Embedding</Tag>}
+                  <Tag tone="ok">Uploaded</Tag>
                 </td>
               </tr>
             ))}

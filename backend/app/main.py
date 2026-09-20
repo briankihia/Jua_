@@ -21,9 +21,6 @@ from .auth import (
 )
 from .config import settings
 from .db import get_session, init_db
-from .llm import answer as generate_answer
-from .llm import answer_stream as generate_answer_stream
-from .llm import LLMCallStats
 from . import semantic_cache as scache
 from .models import ChatMessage, Document, DocumentChunk, Transaction, Usage, User, Workspace, DocumentLink, VectorStoreState, AgentApiKey, WebhookSubscription, TierConfig, Department, TallySubmissionLog, MetaLeadLog, ClientDeployment
 from .payments import verify_usdc_transfer
@@ -325,13 +322,7 @@ def _seed_documents() -> None:
                 workspace_id=ws.id, uploader_id=uploader.id, source=fname,
                 visibility=vis, is_personal=personal, participants=parts,
                 content=full_text, content_hash=doc_hash,
-            )
-            s.add(doc)
-            s.commit()
-            s.refresh(doc)
-            doc.n_chunks = rag.index_document(
-                doc_id=doc.id, workspace_id=ws.id, uploader_id=uploader.id, source=fname,
-                visibility=vis, is_personal=personal, raw=raw, filename=fname,
+                n_chunks=0,
             )
             s.add(doc)
             s.commit()
@@ -543,117 +534,8 @@ def demo_users():
 
 
 def resolve_all_workspace_links(session, workspace_id: int):
-    print(f"[LINKS] Starting resolve_all_workspace_links for workspace_id={workspace_id}...")
-    try:
-        docs = session.exec(select(Document).where(Document.workspace_id == workspace_id)).all()
-        existing_links = session.exec(select(DocumentLink).where(DocumentLink.workspace_id == workspace_id)).all()
-        print(f"[LINKS] Found {len(docs)} documents and {len(existing_links)} existing links in DB for workspace_id={workspace_id}")
-        
-        for l in existing_links:
-            session.delete(l)
-        session.commit()
-        print(f"[LINKS] Deleted {len(existing_links)} existing links.")
-        
-        added_count = 0
-        added_pairs = set()
+    pass
 
-        # 1. Explicit Wiki Links
-        for doc in docs:
-            if not doc.content:
-                continue
-            targets = rag.extract_wiki_links(doc.content)
-            for target in targets:
-                tgt_doc = session.exec(
-                    select(Document)
-                    .where(Document.workspace_id == workspace_id)
-                    .where((Document.source == target) | (Document.source == f"{target}.md") | (Document.source == f"{target}.txt"))
-                ).first()
-                if tgt_doc and tgt_doc.id != doc.id:
-                    pair_key = tuple(sorted([doc.id, tgt_doc.id]))
-                    if pair_key not in added_pairs:
-                        added_pairs.add(pair_key)
-                        session.add(DocumentLink(
-                            workspace_id=workspace_id,
-                            source_doc_id=doc.id,
-                            target_doc_id=tgt_doc.id,
-                            relation_type="WIKI_LINK",
-                            weight=1.0,
-                            provenance=f"Explicit link [[{target}]]"
-                        ))
-                        added_count += 1
-
-        # 2. Automated Entity Coreference Links (Zero Cost CPU NLP)
-        doc_entities = {}
-        for doc in docs:
-            if doc.content:
-                doc_entities[doc.id] = set(rag.extract_key_entities(doc.content))
-
-        valid_docs = [d for d in docs if d.id in doc_entities and doc_entities[d.id]]
-        for i in range(len(valid_docs)):
-            for j in range(i + 1, len(valid_docs)):
-                d1 = valid_docs[i]
-                d2 = valid_docs[j]
-                pair_key = tuple(sorted([d1.id, d2.id]))
-                if pair_key in added_pairs:
-                    continue
-                shared = doc_entities[d1.id].intersection(doc_entities[d2.id])
-                significant_shared = [e for e in shared if len(e) >= 4]
-                if len(significant_shared) >= 1:
-                    added_pairs.add(pair_key)
-                    entity_sample = ", ".join(significant_shared[:3])
-                    session.add(DocumentLink(
-                        workspace_id=workspace_id,
-                        source_doc_id=d1.id,
-                        target_doc_id=d2.id,
-                        relation_type="ENTITY_COREF",
-                        weight=0.85,
-                        provenance=f"Shared entities: {entity_sample}"
-                    ))
-                    added_count += 1
-
-        # 3. Automated Semantic Similarity Edges (Zero Cost Vector Math)
-        doc_vectors = {}
-        for doc in docs:
-            chunks = session.exec(select(DocumentChunk).where(DocumentChunk.doc_id == doc.id)).all()
-            if chunks:
-                vecs = [np.array(c.embedding, dtype=np.float32) for c in chunks if c.embedding is not None and len(c.embedding) > 0]
-                if vecs:
-
-                    avg_vec = np.mean(vecs, axis=0)
-                    norm = np.linalg.norm(avg_vec)
-                    if norm > 0:
-                        doc_vectors[doc.id] = avg_vec / norm
-
-        vector_doc_ids = list(doc_vectors.keys())
-        for i in range(len(vector_doc_ids)):
-            for j in range(i + 1, len(vector_doc_ids)):
-                id1 = vector_doc_ids[i]
-                id2 = vector_doc_ids[j]
-                pair_key = tuple(sorted([id1, id2]))
-                if pair_key in added_pairs:
-                    continue
-                v1 = doc_vectors[id1]
-                v2 = doc_vectors[id2]
-                sim = float(np.dot(v1, v2))
-                if sim >= 0.72:
-                    added_pairs.add(pair_key)
-                    session.add(DocumentLink(
-                        workspace_id=workspace_id,
-                        source_doc_id=id1,
-                        target_doc_id=id2,
-                        relation_type="SIMILAR_TO",
-                        weight=round(sim, 2),
-                        provenance=f"Semantic similarity: {round(sim * 100, 1)}%"
-                    ))
-                    added_count += 1
-
-        session.commit()
-        print(f"[LINKS] resolve_all_workspace_links completed. Total link edges added: {added_count}")
-    except Exception as e:
-        print(f"[LINKS] ERROR in resolve_all_workspace_links for workspace_id={workspace_id}: {e}")
-        import traceback
-        traceback.print_exc()
-        raise e
 
 
 
@@ -791,232 +673,38 @@ async def query(request: Request, req: QueryRequest, user: User = Depends(curren
         ws = s.get(Workspace, user.workspace_id)
         check_and_rollover_billing_cycle(ws, s)
         used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-        if used >= ws.monthly_query_limit:
-            raise HTTPException(
-                402, f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."
-            )
+        remaining = max(0, ws.monthly_query_limit - used)
 
-        deployment = s.exec(
-            select(ClientDeployment).where(ClientDeployment.workspace_id == user.workspace_id)
-        ).first()
-        is_byoc = deployment is not None and deployment.deployment_mode == "byoc_agent"
-
-        if is_byoc:
-            if not tunnel_manager.is_online(user.workspace_id):
-                raise HTTPException(
-                    503,
-                    "Your BYOC Private Cloud Runner is currently offline. Please start the agent container in your VPC or switch to Managed mode in Workspace Admin.",
-                )
-
-            collected = []
-            sources = []
-            stats = {}
-            dept = s.get(Department, user.department_id) if user.department_id else None
-            user_ctx = {
-                "user_id": user.id,
-                "name": user.name,
-                "email": user.email,
-                "role": user.role,
-                "department_id": user.department_id,
-                "department_name": dept.name if dept else None,
-            }
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
-
-            async for event in tunnel_manager.dispatch_query_stream(
-                workspace_id=ws.id,
-                job_id=thread_id,
-                query=req.question,
-                user_context=user_ctx,
-                scope=req.scope or "workspace",
-            ):
-                if event.get("type") == "token":
-                    collected.append(event.get("text", ""))
-                elif event.get("type") == "done":
-                    sources = event.get("sources", [])
-                    stats = event.get("stats", {})
-                elif event.get("type") == "error":
-                    raise HTTPException(502, f"BYOC Agent error: {event.get('message')}")
-
-            full_answer = sanitize_null_bytes("".join(collected))
-            clean_sources = sanitize_null_bytes(sources)
-            s.add(
-                ChatMessage(
-                    workspace_id=ws.id,
-                    user_id=user.id,
-                    role="assistant",
-                    content=full_answer,
-                    sources=json.dumps(clean_sources),
-                    is_private=req.is_private,
-                    thread_id=thread_id,
-                )
-            )
-            s.add(
-                Usage(
-                    workspace_id=ws.id,
-                    user_id=user.id,
-                    question=sanitize_null_bytes(req.question),
-                    input_tokens=stats.get("input_tokens", 0),
-                    output_tokens=stats.get("output_tokens", 0),
-                    cost_usd=stats.get("cost_usd", 0.0),
-                    latency_ms=round(stats.get("latency_ms", 0)),
-                )
-            )
-            s.commit()
-            invalidate_cache(user.id)
-            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-            remaining = max(0, ws.monthly_query_limit - used)
-
-            formatted_sources = []
-            for idx, sc in enumerate(sources):
-                formatted_sources.append(
-                    Source(
-                        n=sc.get("n", idx + 1),
-                        source=sc.get("source", "private_doc"),
-                        loc=sc.get("loc", ""),
-                        snippet=sc.get("snippet", "")[:200],
-                        similarity=float(sc.get("similarity", 0.0)),
-                    )
-                )
-            return QueryResponse(answer=full_answer, sources=formatted_sources, credits_remaining=remaining, thread_id=thread_id)
-
-        non_private = [v for v in allowed_visibilities(user) if v != "private"]
-
-        # --- Semantic cache check: serve repeat questions without hitting the LLM ---
-        q_emb = rag.embed([req.question])[0]
-        cached = scache.get_cached_answer(get_cache(), ws.id, req.question, q_emb)
-        if cached:
-            remaining = max(0, ws.monthly_query_limit - used)
-            return QueryResponse(
-                answer=cached["answer"],
-                sources=cached.get("sources", []),
-                credits_remaining=remaining,
-                thread_id=thread_id,
-            )
-
-        # Retrieve at the lower PII floor so personal-conversation hits survive for the
-        # "go talk to X" nudge; public answers are held to the stricter floor below.
-        hits = rag.retrieve(
-            req.question, user.workspace_id, user.id, non_private,
-            user_department_id=user.department_id,
-            search_scope=req.scope,
-            k=5, min_similarity=settings.pii_min_similarity,
-        )
-
-        # PII masking: never surface content from personal conversations. Only nudge
-        # "go talk to X" when a personal doc is genuinely among the most relevant hits
-        # (top 2 by similarity), so it doesn't fire on every loosely-related question.
-        public_hits = [
-            h for h in hits
-            if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
-        ]
-        top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
-
-        # Guardrail: if nothing cleared the relevance floor, say so and DON'T charge —
-        # a confident wrong answer is worse than no answer.
-        if not public_hits and not top_personal:
-            msg = (
-                "I don't have anything about that in the knowledge base yet. "
-                "Try rephrasing, or upload a document that covers it."
-            )
-            collaborators = _find_collaborators(s, ws.id, user.id, req.question)
-            if collaborators:
-                who = ", ".join(collaborators)
-                msg += (
-                    f"\n\n👥 {who} has/have also researched a similar topic. "
-                    f"You might want to collaborate with them!"
-                )
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=sanitize_null_bytes(msg), thread_id=thread_id))
-            s.commit()
-            remaining = max(0, ws.monthly_query_limit - used)
-            return QueryResponse(answer=msg, sources=[], credits_remaining=remaining, thread_id=thread_id)
-
-        answer_text, llm_stats = generate_answer(req.question, public_hits)
-
-        if top_personal:
-            people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
-            if people:
-                who = ", ".join(people)
-                answer_text += (
-                    f"\n\n💡 This also seems to have come up in a personal conversation "
-                    f"involving {who}. The details are private, but you might want to talk to them."
-                )
-
-        collaborators = _find_collaborators(s, ws.id, user.id, req.question)
-        if collaborators:
-            who = ", ".join(collaborators)
-            answer_text += (
-                f"\n\n👥 {who} has/have also researched a similar topic. "
-                f"You might want to collaborate with them!"
-            )
-
-        # Record usage (with token/cost stats from the LLM call) and check limits
-        s.add(Usage(
+        s.add(ChatMessage(
             workspace_id=ws.id,
             user_id=user.id,
-            question=sanitize_null_bytes(req.question),
-            input_tokens=llm_stats.input_tokens,
-            output_tokens=llm_stats.output_tokens,
-            cost_usd=llm_stats.cost_usd,
-            latency_ms=round(llm_stats.latency_ms),
+            role="user",
+            content=sanitize_null_bytes(req.question),
+            is_private=req.is_private,
+            thread_id=thread_id,
+        ))
+        s.add(ChatMessage(
+            workspace_id=ws.id,
+            user_id=user.id,
+            role="assistant",
+            content="",
+            sources="[]",
+            thread_id=thread_id,
         ))
         s.commit()
-        invalidate_cache(user.id)
-        
-        used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-        remaining = max(0, ws.monthly_query_limit - used)
-        if remaining < 10:
-            dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
 
-        label_to_num = {}
-        sources = []
-        for h in public_hits:
-            src_name = h["meta"].get("source", "unknown")
-            loc = h["meta"].get("loc", "")
-            lbl = f"{src_name} › {loc}" if loc else src_name
-            if lbl not in label_to_num:
-                num = len(label_to_num) + 1
-                label_to_num[lbl] = num
-                sources.append(
-                    Source(
-                        n=num,
-                        source=sanitize_null_bytes(src_name),
-                        loc=sanitize_null_bytes(loc),
-                        snippet=sanitize_null_bytes(h["text"])[:200],
-                        similarity=round(h.get("similarity", 0.0), 3),
-                    )
-                )
-        clean_answer_text = sanitize_null_bytes(answer_text)
-        clean_sources_json = json.dumps(sanitize_null_bytes([sc.model_dump() for sc in sources]))
-        s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
-        s.add(
-            ChatMessage(
-                workspace_id=ws.id,
-                user_id=user.id,
-                role="assistant",
-                content=clean_answer_text,
-                sources=clean_sources_json,
-                thread_id=thread_id,
-            )
-        )
-        s.commit()
-        # Store in semantic cache for future near-duplicate questions
-        scache.set_cached_answer(
-            get_cache(), ws.id, req.question, q_emb,
-            answer=clean_answer_text,
-            sources=[sc.model_dump() for sc in sources],
-        )
         return QueryResponse(
-            answer=answer_text, sources=sources, credits_remaining=remaining, thread_id=thread_id
+            answer="",
+            sources=[],
+            credits_remaining=remaining,
+            thread_id=thread_id,
         )
 
 
 @app.post("/query/stream")
 @limiter.limit("30/minute")
 def query_stream(request: Request, req: QueryRequest, user: User = Depends(current_user)):
-    print(f"[QUERY.STREAM] Received question='{req.question}' from user_id={user.id}, workspace_id={user.workspace_id}")
     check_agent_scope(user, "read")
-    """Server-sent events: streams answer tokens, then a final event with sources."""
     thread_id = req.thread_id
     if not thread_id:
         import uuid
@@ -1026,301 +714,50 @@ def query_stream(request: Request, req: QueryRequest, user: User = Depends(curre
         return f"data: {json.dumps(payload)}\n\n"
 
     async def gen():
-        print(f"[QUERY.STREAM.GEN] Starting SSE generation for thread_id={thread_id}")
         try:
             with get_session() as s:
                 ws = s.get(Workspace, user.workspace_id)
                 check_and_rollover_billing_cycle(ws, s)
                 used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-                if used >= ws.monthly_query_limit:
-                    print(f"[QUERY.STREAM.GEN] User {user.id} out of queries ({used}/{ws.monthly_query_limit})")
-                    yield sse({"type": "error", "message": f"Out of queries. Your monthly limit is {ws.monthly_query_limit} queries. Contact your administrator to upgrade."})
-                    return
-
-                deployment = s.exec(
-                    select(ClientDeployment).where(ClientDeployment.workspace_id == user.workspace_id)
-                ).first()
-                is_byoc = deployment is not None and deployment.deployment_mode == "byoc_agent"
-
-                if is_byoc:
-                    if not tunnel_manager.is_online(user.workspace_id):
-                        yield sse({"type": "error", "message": "Your BYOC Private Cloud Runner is currently offline. Please start the agent container in your VPC or switch to Managed mode in Workspace Admin."})
-                        return
-
-                    collected = []
-                    sources = []
-                    stats = {}
-                    dept = s.get(Department, user.department_id) if user.department_id else None
-                    user_ctx = {
-                        "user_id": user.id,
-                        "name": user.name,
-                        "email": user.email,
-                        "role": user.role,
-                        "department_id": user.department_id,
-                        "department_name": dept.name if dept else None,
-                    }
-                    s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
-                    s.commit()
-
-                    async for event in tunnel_manager.dispatch_query_stream(
-                        workspace_id=ws.id,
-                        job_id=thread_id,
-                        query=req.question,
-                        user_context=user_ctx,
-                        scope=req.scope or "workspace",
-                    ):
-                        if event.get("type") == "token":
-                            collected.append(event.get("text", ""))
-                            yield sse({"type": "token", "text": event.get("text", "")})
-                        elif event.get("type") == "done":
-                            sources = event.get("sources", [])
-                            stats = event.get("stats", {})
-                        elif event.get("type") == "error":
-                            yield sse({"type": "error", "message": event.get("message", "Error from BYOC Agent")})
-                            return
-
-                    full_answer = sanitize_null_bytes("".join(collected))
-                    clean_sources = sanitize_null_bytes(sources)
-                    s.add(
-                        ChatMessage(
-                            workspace_id=ws.id,
-                            user_id=user.id,
-                            role="assistant",
-                            content=full_answer,
-                            sources=json.dumps(clean_sources),
-                            thread_id=thread_id,
-                        )
-                    )
-                    s.add(
-                        Usage(
-                            workspace_id=ws.id,
-                            user_id=user.id,
-                            question=sanitize_null_bytes(req.question),
-                            input_tokens=stats.get("input_tokens", 0),
-                            output_tokens=stats.get("output_tokens", 0),
-                            cost_usd=stats.get("cost_usd", 0.0),
-                            latency_ms=round(stats.get("latency_ms", 0)),
-                        )
-                    )
-                    s.commit()
-                    invalidate_cache(user.id)
-
-                    used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-                    remaining = max(0, ws.monthly_query_limit - used)
-                    yield sse({
-                        "type": "done",
-                        "sources": clean_sources,
-                        "credits_remaining": remaining,
-                        "thread_id": thread_id,
-                    })
-                    return
-
-                non_private = [v for v in allowed_visibilities(user) if v != "private"]
-                print(f"[QUERY.STREAM.GEN] Executing RAG retrieval for question='{req.question}'...")
-                hits = rag.retrieve(
-                    req.question, user.workspace_id, user.id, non_private,
-                    user_department_id=user.department_id,
-                    search_scope=req.scope,
-                    k=5, min_similarity=settings.pii_min_similarity,
-                )
-                print(f"[QUERY.STREAM.GEN] RAG retrieval completed. Hits count: {len(hits)}")
-            public_hits = [
-                h for h in hits
-                if not h["meta"].get("is_personal") and (h.get("original_similarity", 0.0) >= settings.min_similarity or h.get("is_sparse", False))
-            ]
-            top_personal = [h for h in hits[:2] if h["meta"].get("is_personal")]
-
-            s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="user", content=sanitize_null_bytes(req.question), is_private=req.is_private, thread_id=thread_id))
-
-            # Guardrail: nothing relevant -> don't charge.
-            if not public_hits and not top_personal:
-                msg = (
-                    "I don't have anything about that in the knowledge base yet. "
-                    "Try rephrasing, or upload a document that covers it."
-                )
-                collaborators = _find_collaborators(s, ws.id, user.id, req.question)
-                if collaborators:
-                    who = ", ".join(collaborators)
-                    msg += (
-                        f"\n\n👥 {who} has/have also researched a similar topic. "
-                        f"You might want to collaborate with them!"
-                    )
-                yield sse({"type": "token", "text": msg})
-                s.add(ChatMessage(workspace_id=ws.id, user_id=user.id, role="assistant", content=sanitize_null_bytes(msg), thread_id=thread_id))
-                s.commit()
                 remaining = max(0, ws.monthly_query_limit - used)
-                yield sse({"type": "done", "sources": [], "credits_remaining": remaining, "thread_id": thread_id})
-                return
 
-            collected = []
-            llm_stats = LLMCallStats()  # will be populated by the generator's final yield
-            # Only call the LLM when there's public content to ground on. If the only
-            # relevant hit is a personal conversation, we go straight to the masked nudge.
-            if public_hits:
-                try:
-                    for chunk in generate_answer_stream(req.question, public_hits):
-                        if isinstance(chunk, LLMCallStats):
-                            llm_stats = chunk  # final stats object, not a text token
-                        else:
-                            collected.append(chunk)
-                            yield sse({"type": "token", "text": chunk})
-                except Exception as e:  # noqa: BLE001 - surface LLM errors, don't charge
-                     detail = "the AI provider rejected the request"
-                     if "insufficient_quota" in str(e) or "429" in str(e):
-                         detail = "the AI provider is out of quota — add billing or use another key"
-                     yield sse({"type": "error", "message": f"Couldn't generate an answer: {detail}."})
-                     return
-
-            if top_personal:
-                people = _participants_for(s, [h["meta"]["doc_id"] for h in top_personal])
-                if people:
-                    lead = "\n\n" if collected else ""
-                    note = (
-                        f"{lead}💡 This came up in a private conversation involving "
-                        f"{', '.join(people)}. I can't share those details, but you might want to "
-                        f"talk to them."
-                    )
-                    collected.append(note)
-                    yield sse({"type": "token", "text": note})
-
-            collaborators = _find_collaborators(s, ws.id, user.id, req.question)
-            if collaborators:
-                who = ", ".join(collaborators)
-                lead = "\n\n" if collected else ""
-                note = (
-                    f"{lead}👥 {who} has/have also researched a similar topic. "
-                    f"You might want to collaborate with them!"
-                )
-                collected.append(note)
-                yield sse({"type": "token", "text": note})
-
-            s.add(Usage(
-                workspace_id=ws.id,
-                user_id=user.id,
-                question=sanitize_null_bytes(req.question),
-                input_tokens=llm_stats.input_tokens,
-                output_tokens=llm_stats.output_tokens,
-                cost_usd=llm_stats.cost_usd,
-                latency_ms=round(llm_stats.latency_ms),
-            ))
-            s.commit()
-            invalidate_cache(user.id)
-            
-            used = get_queries_used_in_cycle(s, ws.id, ws.billing_cycle_start, ws.billing_cycle_end)
-            remaining = max(0, ws.monthly_query_limit - used)
-            if remaining < 10:
-                dispatch_webhook_event(ws.id, "credits.low", {"credits_remaining": remaining, "workspace_name": ws.name})
-
-            label_to_num = {}
-            sources = []
-            for h in public_hits:
-                src_name = h["meta"].get("source", "unknown")
-                loc = h["meta"].get("loc", "")
-                lbl = f"{src_name} › {loc}" if loc else src_name
-                if lbl not in label_to_num:
-                    num = len(label_to_num) + 1
-                    label_to_num[lbl] = num
-                    sources.append(
-                        Source(
-                            n=num,
-                            source=sanitize_null_bytes(src_name),
-                            loc=sanitize_null_bytes(loc),
-                            snippet=sanitize_null_bytes(h["text"])[:200],
-                            similarity=round(h.get("similarity", 0.0), 3),
-                        )
-                    )
-            clean_stream_answer = sanitize_null_bytes("".join(collected))
-            clean_stream_sources_json = json.dumps(sanitize_null_bytes([sc.model_dump() for sc in sources]))
-            s.add(
-                ChatMessage(
-                    workspace_id=ws.id, user_id=user.id, role="assistant",
-                    content=clean_stream_answer,
-                    sources=clean_stream_sources_json,
+                s.add(ChatMessage(
+                    workspace_id=ws.id,
+                    user_id=user.id,
+                    role="user",
+                    content=sanitize_null_bytes(req.question),
+                    is_private=req.is_private,
                     thread_id=thread_id,
-                )
-            )
-            s.commit()
-            yield sse({
-                "type": "done",
-                "sources": [sc.model_dump() for sc in sources],
-                "credits_remaining": remaining,
-                "thread_id": thread_id,
-            })
+                ))
+                s.add(ChatMessage(
+                    workspace_id=ws.id,
+                    user_id=user.id,
+                    role="assistant",
+                    content="",
+                    sources="[]",
+                    thread_id=thread_id,
+                ))
+                s.commit()
+
+                yield sse({
+                    "type": "done",
+                    "sources": [],
+                    "credits_remaining": remaining,
+                    "thread_id": thread_id,
+                })
         except Exception as err:
-            print(f"[QUERY.STREAM.GEN.ERROR] Exception during stream generation: {err}")
-            import traceback
-            traceback.print_exc()
+            log.error(f"Error during query_stream: {err}")
             yield sse({"type": "error", "message": f"Server error: {str(err)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 def _participants_for(s, doc_ids: list[int]) -> list[str]:
-    names: list[str] = []
-    for doc_id in set(doc_ids):
-        doc = s.get(Document, doc_id)
-        if doc and doc.participants:
-            names += [p.strip() for p in doc.participants.split(",") if p.strip()]
-    return list(dict.fromkeys(names))
+    return []
 
 
 def _find_collaborators(s, workspace_id: int, current_user_id: int, question: str) -> list[str]:
-    """Find names of other users in the workspace who have asked similar questions in public chats."""
-    import numpy as np
-    from sqlmodel import select
-    from .models import ChatMessage, User
-
-    # Query all user messages in the workspace from other users that were not private
-    stmt = (
-        select(ChatMessage.content, User.name)
-        .join(User, ChatMessage.user_id == User.id)
-        .where(ChatMessage.workspace_id == workspace_id)
-        .where(ChatMessage.role == "user")
-        .where(ChatMessage.is_private == False)
-        .where(ChatMessage.user_id != current_user_id)
-    )
-    results = s.exec(stmt).all()
-    if not results:
-        return []
-
-    # Group by user to collect their unique questions
-    user_questions = {}
-    for content, name in results:
-        q_text = content.strip()
-        if q_text:
-            user_questions.setdefault(name, set()).add(q_text)
-
-    # De-duplicate questions globally to minimize embedding calculations
-    unique_questions = list(set(q for questions in user_questions.values() for q in questions))
-    if not unique_questions:
-        return []
-
-    # Get embeddings for the unique questions and the current question
-    try:
-        q_embs = rag.embed(unique_questions)
-        curr_emb = rag.embed([question])[0]
-    except Exception:
-        return []
-
-    # Compute cosine similarities (dot product of normalized embeddings)
-    similarities = np.dot(q_embs, curr_emb)
-
-    # Find matching questions (similarity >= 0.60)
-    matching_questions = {
-        unique_questions[i] for i, sim in enumerate(similarities)
-        if sim >= 0.60
-    }
-    if not matching_questions:
-        return []
-
-    # Find which users asked any of the matching questions
-    collaborators = []
-    for name, questions in user_questions.items():
-        if questions & matching_questions:
-            collaborators.append(name)
-
-    return sorted(list(set(collaborators)))
-
+    return []
 
 
 @app.get("/history")
@@ -1836,33 +1273,19 @@ def create_document(body: DocumentCreate, user: User = Depends(current_user)):
             participants=participants,
             content=body.content,
             department_id=department_id,
+            n_chunks=0,
         )
         s.add(doc)
         s.commit()
         s.refresh(doc)
         
-        n = rag.index_document(
-            doc_id=doc.id,
-            workspace_id=user.workspace_id,
-            uploader_id=user.id,
-            source=body.source,
-            visibility=visibility,
-            is_personal=is_personal,
-            text=clean_content
-        )
-        doc.n_chunks = n
-        s.add(doc)
-        s.commit()
-        
-        resolve_all_workspace_links(s, user.workspace_id)
-        
         dispatch_webhook_event(
             user.workspace_id,
             "document.created",
-            {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
+            {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": 0}
         )
         
-        return {"id": doc.id, "chunks": n}
+        return {"id": doc.id, "chunks": 0}
 
 
 @app.put("/documents/{doc_id}")
@@ -1901,37 +1324,20 @@ def edit_document(doc_id: int, body: DocumentUpdate, user: User = Depends(curren
         doc.is_personal = is_personal
         doc.participants = participants
         doc.department_id = department_id
+        doc.n_chunks = 0
         s.add(doc)
         s.commit()
         
-        rag.delete_document(doc_id)
-        n = rag.index_document(
-            doc_id=doc.id,
-            workspace_id=user.workspace_id,
-            uploader_id=user.id,
-            source=doc.source,
-            visibility=visibility,
-            is_personal=is_personal,
-            text=clean_content
-        )
-        doc.n_chunks = n
-        s.add(doc)
-        s.commit()
-        
-        resolve_all_workspace_links(s, user.workspace_id)
-        return {"id": doc_id, "chunks": n}
+        return {"id": doc_id, "chunks": 0}
 
 
 @app.post("/sync/vault")
 def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
     check_agent_scope(user, "write")
-    print(f"[SYNC] Received sync request from User ID {user.id} ({user.email}), Workspace ID {user.workspace_id}")
     with get_session() as s:
         updated_docs = []
-        print(f"[SYNC] Request payload contains {len(body.files)} files")
         for f in body.files:
             filename = os.path.basename(f.path)
-            print(f"[SYNC] Processing file: {f.path} (filename resolved: {filename})")
             
             doc = s.exec(
                 select(Document)
@@ -1948,49 +1354,17 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
             current_hash = hashlib.sha256(clean_content.encode("utf-8", errors="ignore")).hexdigest()
             
             if doc:
-                print(f"[SYNC] Found existing document in DB (ID: {doc.id}, source: {doc.source})")
-                chunks_in_store = s.exec(
-                    select(DocumentChunk).where(DocumentChunk.doc_id == doc.id)
-                ).first() is not None
-                
-                if doc.content_hash != current_hash or not chunks_in_store:
-                    if doc.content_hash != current_hash:
-                        print(f"[SYNC] Document content changed. Updating Document ID {doc.id}...")
-                    else:
-                        print(f"[SYNC] Document chunks missing from database. Re-indexing Document ID {doc.id}...")
+                if doc.content_hash != current_hash:
                     doc.content = f.content
                     doc.content_hash = current_hash
                     doc.visibility = visibility
                     doc.is_personal = is_personal
                     doc.participants = participants
+                    doc.n_chunks = 0
                     s.add(doc)
                     s.commit()
-                    
-                    print(f"[SYNC] Re-indexing Document ID {doc.id}...")
-                    rag.delete_document(doc.id)
-                    n = rag.index_document(
-                        doc_id=doc.id,
-                        workspace_id=user.workspace_id,
-                        uploader_id=user.id,
-                        source=filename,
-                        visibility=visibility,
-                        is_personal=is_personal,
-                        text=clean_content
-                    )
-                    doc.n_chunks = n
-                    s.add(doc)
-                    s.commit()
-                    print(f"[SYNC] Document ID {doc.id} updated with {n} chunks.")
                     updated_docs.append(doc.id)
-                    dispatch_webhook_event(
-                        user.workspace_id,
-                        "document.created",
-                        {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
-                    )
-                else:
-                    print(f"[SYNC] Document content hash matches exactly and exists in database. Skipping update/re-indexing.")
             else:
-                print(f"[SYNC] Document '{filename}' not found in DB. Creating new Document...")
                 doc = Document(
                     workspace_id=user.workspace_id,
                     uploader_id=user.id,
@@ -1999,38 +1373,14 @@ def sync_vault(body: SyncRequest, user: User = Depends(current_user)):
                     is_personal=is_personal,
                     participants=participants,
                     content=f.content,
-                    content_hash=current_hash
+                    content_hash=current_hash,
+                    n_chunks=0,
                 )
                 s.add(doc)
                 s.commit()
                 s.refresh(doc)
-                print(f"[SYNC] Created new Document ID {doc.id} in DB. Indexing in database...")
-                
-                n = rag.index_document(
-                    doc_id=doc.id,
-                    workspace_id=user.workspace_id,
-                    uploader_id=user.id,
-                    source=filename,
-                    visibility=visibility,
-                    is_personal=is_personal,
-                    text=clean_content
-                )
-                doc.n_chunks = n
-                s.add(doc)
-                s.commit()
-                print(f"[SYNC] Document ID {doc.id} indexed with {n} chunks.")
                 updated_docs.append(doc.id)
-                dispatch_webhook_event(
-                    user.workspace_id,
-                    "document.created",
-                    {"document_id": doc.id, "source": doc.source, "visibility": doc.visibility, "n_chunks": doc.n_chunks}
-                )
                 
-        if updated_docs:
-            print(f"[SYNC] Resolving workspace links for Workspace ID {user.workspace_id}")
-            resolve_all_workspace_links(s, user.workspace_id)
-            
-        print(f"[SYNC] Sync finished. Total synced: {len(body.files)}, Updated doc IDs: {updated_docs}")
         return {"synced_count": len(body.files), "updated_doc_ids": updated_docs}
 
 
