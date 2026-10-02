@@ -400,7 +400,6 @@ async function handle_tally_webhook(request: Request):
       <header className="hero">
         <div className="wrap hero-grid">
           <div>
-            <div className="eyebrow"><span className="dot"></span> Backed by Avalanche C-Chain · paid in USDC</div>
             <h1 className="headline">Institutional knowledge,<br/><span className="accent">grounded</span> in truth.</h1>
             <p className="sub">Jua turns your company's documents into cited, streamed answers — and tells you plainly when it doesn't know. Metered in on-chain credits with strict department-level access control.</p>
             <div className="hero-actions">
