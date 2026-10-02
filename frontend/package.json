@@ -11,7 +11,6 @@
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.18.4",
     "viem": "2.21.55"
   },
   "devDependencies": {

@@ -13,7 +13,8 @@ from sqlmodel import select
 
 from .db import get_session
 from .auth import current_user
-from .models import User, Workspace, Department, MetaIntegrationConfig, MetaLeadLog
+from .models import User, Document, Workspace, Department, MetaIntegrationConfig, MetaLeadLog
+import app.rag as rag
 
 router = APIRouter(prefix="/api/v1/integrations/meta", tags=["Meta Integration"])
 
@@ -79,12 +80,15 @@ async def handle_meta_webhook(
 ):
     """
     Meta Real-time Lead Ads Webhook Receiver.
+    Extracts leadgen_id, queries Meta Graph API for lead details, converts to markdown, and indexes into RAG.
     """
     raw_body = await request.body()
     try:
         payload = json.loads(raw_body.decode("utf-8"))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+
+    print(f"[META WEBHOOK] Received webhook event for workspace_id={workspace_id}")
 
     with get_session() as session:
         ws = session.get(Workspace, workspace_id)
@@ -105,14 +109,126 @@ async def handle_meta_webhook(
                 expected_sig = hmac.new(config.app_secret.encode(), raw_body, hashlib.sha256).hexdigest()
                 received_sig = signature.split("sha256=")[1]
                 if not hmac.compare_digest(expected_sig, received_sig):
+                    print(f"[META WEBHOOK ERROR] Signature mismatch for workspace_id={workspace_id}")
                     raise HTTPException(status_code=401, detail="Invalid X-Hub-Signature-256 header.")
+
+        # Parse Meta entry array
+        entries = payload.get("entry", [])
+        synced_leads = []
+
+        for entry in entries:
+            changes = entry.get("changes", [])
+            for change in changes:
+                value = change.get("value", {})
+                leadgen_id = str(value.get("leadgen_id") or value.get("lead_id") or "")
+                form_id = str(value.get("form_id") or "")
+                ad_id = str(value.get("ad_id") or "")
+                created_time = value.get("created_time")
+
+                if not leadgen_id:
+                    continue
+
+                # Deduplication check: skip if leadgen_id already exists in workspace logs
+                existing_log = session.exec(
+                    select(MetaLeadLog).where(
+                        MetaLeadLog.workspace_id == workspace_id,
+                        MetaLeadLog.leadgen_id == leadgen_id
+                    )
+                ).first()
+
+                if existing_log:
+                    print(f"[META WEBHOOK] Skipping duplicate leadgen_id={leadgen_id}")
+                    continue
+
+                # Fetch lead field data from Meta Graph API if access_token is set
+                field_data = []
+                if config and config.access_token:
+                    try:
+                        url = f"https://graph.facebook.com/v19.0/{leadgen_id}?access_token={urllib.parse.quote(config.access_token)}"
+                        req = urllib.request.Request(url)
+                        with urllib.request.urlopen(req, timeout=8) as resp:
+                            graph_data = json.loads(resp.read().decode())
+                            field_data = graph_data.get("field_data", [])
+                            created_time = graph_data.get("created_time", created_time)
+                    except Exception as e:
+                        print(f"[META WEBHOOK WARNING] Graph API fetch failed for leadgen_id={leadgen_id}: {e}")
+
+                # If no graph data available, fallback to payload values or mock fields
+                if not field_data and "field_data" in value:
+                    field_data = value.get("field_data", [])
+
+                markdown_content = format_meta_lead_to_markdown(
+                    leadgen_id=leadgen_id,
+                    form_id=form_id,
+                    ad_id=ad_id,
+                    field_data=field_data,
+                    created_time=created_time
+                )
+
+                source_name = f"Meta Lead: Form {form_id} ({leadgen_id})"
+                content_hash = hashlib.sha256(markdown_content.encode("utf-8")).hexdigest()
+
+                admin_user = session.exec(
+                    select(User).where(User.workspace_id == workspace_id, User.role == "admin")
+                ).first()
+                uploader_id = admin_user.id if admin_user else 1
+
+                dept_id = config.department_id if config else None
+                visibility = config.default_visibility if config else "workspace"
+
+                doc = Document(
+                    workspace_id=workspace_id,
+                    uploader_id=uploader_id,
+                    source=source_name,
+                    visibility=visibility,
+                    department_id=dept_id,
+                    content=markdown_content,
+                    content_hash=content_hash,
+                )
+                session.add(doc)
+                session.commit()
+                session.refresh(doc)
+
+                # Synchronously index lead into vector store
+                raw_bytes = markdown_content.encode("utf-8")
+                filename = f"meta_lead_{leadgen_id}.md"
+                n_chunks = rag.index_document(
+                    doc_id=doc.id,
+                    workspace_id=workspace_id,
+                    uploader_id=uploader_id,
+                    source=source_name,
+                    visibility=visibility,
+                    is_personal=False,
+                    raw=raw_bytes,
+                    filename=filename,
+                )
+
+                doc.n_chunks = n_chunks
+                session.add(doc)
+
+                log_entry = MetaLeadLog(
+                    workspace_id=workspace_id,
+                    leadgen_id=leadgen_id,
+                    form_id=form_id,
+                    ad_id=ad_id,
+                    doc_id=doc.id,
+                    status="synced"
+                )
+                session.add(log_entry)
+                session.commit()
+
+                print(f"[META WEBHOOK SUCCESS] Ingested and indexed lead leadgen_id={leadgen_id} doc_id={doc.id}")
+                synced_leads.append({"leadgen_id": leadgen_id, "doc_id": doc.id, "chunks": n_chunks})
+
+        from app.main import resolve_all_workspace_links
+        resolve_all_workspace_links(session, workspace_id)
 
         return JSONResponse(
             status_code=200,
             content={
                 "status": "success",
-                "synced_count": 0,
-                "leads": []
+                "synced_count": len(synced_leads),
+                "leads": synced_leads
             }
         )
 

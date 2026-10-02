@@ -9,7 +9,8 @@ from sqlmodel import select
 
 from .db import get_session
 from .auth import current_user
-from .models import User, Workspace, Department, TallyIntegrationConfig, TallySubmissionLog
+from .models import User, Document, Workspace, Department, TallyIntegrationConfig, TallySubmissionLog
+import app.rag as rag
 
 router = APIRouter(prefix="/api/v1/integrations/tally", tags=["Tally Integration"])
 
@@ -62,6 +63,7 @@ async def handle_tally_webhook(
 ):
     """
     Public webhook receiver for Tally Forms.
+    Parses submission, formats to markdown, updates or creates Document, and re-indexes vector store.
     """
     raw_body = await request.body()
     try:
@@ -70,10 +72,12 @@ async def handle_tally_webhook(
         raise HTTPException(status_code=400, detail="Invalid JSON payload.")
 
     with get_session() as session:
+        # Verify workspace exists
         ws = session.get(Workspace, workspace_id)
         if not ws:
             raise HTTPException(status_code=404, detail="Workspace not found.")
 
+        # Load workspace Tally config
         config = session.exec(
             select(TallyIntegrationConfig).where(TallyIntegrationConfig.workspace_id == workspace_id)
         ).first()
@@ -81,26 +85,122 @@ async def handle_tally_webhook(
         if config and not config.is_active:
             return JSONResponse(status_code=200, content={"status": "ignored", "reason": "Tally integration is inactive."})
 
+        # Secret validation if configured
         configured_secret = config.webhook_secret if config else None
         if configured_secret:
+            # Check secret in query or signature header
             sig_header = request.headers.get("tally-signature") or request.headers.get("x-tally-signature")
             valid = False
             if secret and secret == configured_secret:
                 valid = True
             elif sig_header:
+                # Signature calculation if Tally uses HMAC
                 computed = hmac.new(configured_secret.encode(), raw_body, hashlib.sha256).hexdigest()
                 if hmac.compare_digest(computed, sig_header):
                     valid = True
             if not valid:
                 raise HTTPException(status_code=401, detail="Invalid webhook signature or secret.")
 
+        # Find designated system uploader (admin of the workspace)
+        admin_user = session.exec(
+            select(User).where(User.workspace_id == workspace_id, User.role == "admin")
+        ).first()
+        uploader_id = admin_user.id if admin_user else 1
+
+        # Format markdown
+        form_name, response_id, markdown_content = format_tally_payload_to_markdown(payload)
+        source_name = f"Tally: {form_name} ({response_id})"
+        content_hash = hashlib.sha256(markdown_content.encode("utf-8")).hexdigest()
+
+        dept_id = config.department_id if config else None
+        visibility = config.default_visibility if config else "workspace"
+
+        # Check for existing document for deduplication (by matching source name)
+        existing_doc = session.exec(
+            select(Document).where(
+                Document.workspace_id == workspace_id,
+                Document.source == source_name
+            )
+        ).first()
+
+        if existing_doc:
+            # Update existing document
+            existing_doc.content = markdown_content
+            existing_doc.content_hash = content_hash
+            existing_doc.department_id = dept_id
+            existing_doc.visibility = visibility
+            session.add(existing_doc)
+            session.commit()
+            session.refresh(existing_doc)
+            doc = existing_doc
+        else:
+            # Create new document
+            doc = Document(
+                workspace_id=workspace_id,
+                uploader_id=uploader_id,
+                source=source_name,
+                visibility=visibility,
+                department_id=dept_id,
+                content=markdown_content,
+                content_hash=content_hash,
+            )
+            session.add(doc)
+            session.commit()
+            session.refresh(doc)
+
+        # Synchronously index the document into vector store
+        raw_bytes = markdown_content.encode("utf-8")
+        filename = f"{source_name.replace(':', '_').replace(' ', '_')}.md"
+        n_chunks = rag.index_document(
+            doc_id=doc.id,
+            workspace_id=workspace_id,
+            uploader_id=uploader_id,
+            source=source_name,
+            visibility=visibility,
+            is_personal=False,
+            raw=raw_bytes,
+            filename=filename,
+        )
+
+        doc.n_chunks = n_chunks
+        session.add(doc)
+        
+        # Log submission
+        log_entry = session.exec(
+            select(TallySubmissionLog).where(
+                TallySubmissionLog.workspace_id == workspace_id,
+                TallySubmissionLog.response_id == response_id
+            )
+        ).first()
+
+        form_id = payload.get("data", {}).get("formId", "unknown")
+        if not log_entry:
+            log_entry = TallySubmissionLog(
+                workspace_id=workspace_id,
+                form_id=form_id,
+                form_name=form_name,
+                response_id=response_id,
+                doc_id=doc.id,
+                status="synced"
+            )
+            session.add(log_entry)
+        else:
+            log_entry.status = "synced"
+            log_entry.doc_id = doc.id
+            session.add(log_entry)
+
+        session.commit()
+        from app.main import resolve_all_workspace_links
+        resolve_all_workspace_links(session, workspace_id)
+
+
         return JSONResponse(
             status_code=200,
             content={
                 "status": "success",
-                "message": "Successfully received Tally submission.",
-                "doc_id": None,
-                "response_id": None
+                "message": f"Successfully indexed {n_chunks} chunks for Tally submission.",
+                "doc_id": doc.id,
+                "response_id": response_id
             }
         )
 
